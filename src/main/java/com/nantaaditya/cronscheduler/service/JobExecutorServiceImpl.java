@@ -192,8 +192,10 @@ public class JobExecutorServiceImpl implements JobExecutorService {
           }
         })
         .flatMap(r -> jobExecutorRepository.deleteById(id))
-        .doOnSuccess(result -> quartzUtil.removeJob(id))
-        .map(result -> Boolean.TRUE);
+        .then(Mono.fromSupplier(() -> {
+          quartzUtil.removeJob(id);
+          return Boolean.TRUE;
+        }));
   }
 
   @Override
