@@ -137,18 +137,19 @@ public class ClientRequestServiceImpl implements ClientRequestService {
           }
         })
         .flatMap(r -> customClientRequestRepository.findClientRequestAndJobExecutorsById(clientId))
-        .doOnNext(this::deleteJobExecutorAndJobDetail)
-        .map(result -> Boolean.TRUE);
+        .flatMap(this::deleteJobExecutorAndJobDetail);
   }
 
-  private void deleteJobExecutorAndJobDetail(ClientRequest clientRequest) {
-    Mono.zip(
-        clientRequestRepository.deleteById(clientRequest.getId()),
-        jobExecutorRepository.deleteByIdIn(getJobExecutorIds(clientRequest.getJobExecutors()))
-    )
+  private Mono<Boolean> deleteJobExecutorAndJobDetail(ClientRequest clientRequest) {
+    List<String> jobExecutorIds = getJobExecutorIds(clientRequest.getJobExecutors());
+
+    return jobExecutorRepository.deleteByIdIn(jobExecutorIds)
+        .then(clientRequestRepository.deleteById(clientRequest.getId()))
         .as(transactionalOperator::transactional)
-        .doOnSuccess(tuples -> quartzUtil.removeJobs(getJobExecutorIds(clientRequest.getJobExecutors())))
-        .subscribe();
+        .then(Mono.fromSupplier(() -> {
+          quartzUtil.removeJobs(jobExecutorIds);
+          return Boolean.TRUE;
+        }));
   }
 
   private List<String> getJobExecutorIds(List<JobExecutor> jobExecutors) {
