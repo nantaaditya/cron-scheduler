@@ -1,5 +1,7 @@
 package com.nantaaditya.cronscheduler.service;
 
+import static com.nantaaditya.cronscheduler.util.ParameterGuard.require;
+
 import com.nantaaditya.cronscheduler.entity.ClientRequest;
 import com.nantaaditya.cronscheduler.entity.JobExecutor;
 import com.nantaaditya.cronscheduler.model.constant.InvalidParameterException;
@@ -156,41 +158,25 @@ public class JobExecutorServiceImpl implements JobExecutorService {
         .toList();
   }
 
-  @Override
-  public Mono<JobExecutorResponseDTO> findById(String id) {
-    return jobExecutorRepository.existsById(id)
-        .handle((exists, sink) -> {
-          if (!exists.booleanValue()) {
-            sink.error(new InvalidParameterException(Map.of("id", List.of(NOT_EXISTS)), INVALID_PARAMETER));
-          } else {
-            sink.next(id);
-          }
-        })
-        .flatMap(r -> customClientRequestRepository.findClientRequestAndJobDetailsByExecutorId(id))
-        .map(clientRequest -> JobExecutorResponseDTO.of(
-                getJobExecutor(clientRequest.getJobExecutors(), id),
-                clientRequest
-            )
-        );
+  private Mono<Boolean> requireExecutor(String id) {
+    return require(jobExecutorRepository.existsById(id), "id", NOT_EXISTS);
   }
 
-  private JobExecutor getJobExecutor(List<JobExecutor> jobExecutors, String jobExecutorId) {
-    return jobExecutors.stream()
-        .filter(jobExecutor -> jobExecutorId.equals(jobExecutor.getId()))
-        .findFirst()
-        .orElse(null);
+  private Mono<Tuple2<ClientRequest, JobExecutor>> findWithClientRequest(String id) {
+    return requireExecutor(id)
+        .flatMap(r -> customClientRequestRepository.findClientRequestAndJobDetailsByExecutorId(id))
+        .map(clientRequest -> Tuples.of(clientRequest, clientRequest.getJobExecutor(id)));
+  }
+
+  @Override
+  public Mono<JobExecutorResponseDTO> findById(String id) {
+    return findWithClientRequest(id)
+        .map(tuples -> JobExecutorResponseDTO.of(tuples.getT2(), tuples.getT1()));
   }
 
   @Override
   public Mono<Boolean> deleteById(String id) {
-    return jobExecutorRepository.existsById(id)
-        .handle((exists, sink) -> {
-          if (!exists.booleanValue()) {
-            sink.error(new InvalidParameterException(Map.of("id", List.of(NOT_EXISTS)), INVALID_PARAMETER));
-          } else {
-            sink.next(id);
-          }
-        })
+    return requireExecutor(id)
         .flatMap(r -> jobExecutorRepository.deleteById(id))
         .then(Mono.fromSupplier(() -> {
           quartzUtil.removeJob(id);
@@ -200,20 +186,7 @@ public class JobExecutorServiceImpl implements JobExecutorService {
 
   @Override
   public Mono<JobExecutorResponseDTO> toggle(String id, boolean enable) {
-    return jobExecutorRepository.existsById(id)
-        .handle((exists, sink) -> {
-          if (!exists.booleanValue()) {
-            sink.error(new InvalidParameterException(Map.of("id", List.of(NOT_EXISTS)), INVALID_PARAMETER));
-          } else {
-            sink.next(id);
-          }
-        })
-        .flatMap(r -> customClientRequestRepository.findClientRequestAndJobDetailsByExecutorId(id))
-        .map(clientRequest -> Tuples.of(
-                clientRequest,
-                getJobExecutor(clientRequest.getJobExecutors(), id)
-            )
-        )
+    return findWithClientRequest(id)
         .flatMap(tuples -> {
           tuples.getT2().setActive(enable);
           return jobExecutorRepository.save(tuples.getT2())
@@ -225,21 +198,9 @@ public class JobExecutorServiceImpl implements JobExecutorService {
 
   @Override
   public Mono<Boolean> run(String id) {
-    return jobExecutorRepository.existsById(id)
-        .handle((exists, sink) -> {
-          if (!exists.booleanValue()) {
-            sink.error(new InvalidParameterException(Map.of("id", List.of(NOT_EXISTS)), INVALID_PARAMETER));
-          } else {
-            sink.next(id);
-          }
-        })
-        .flatMap(r -> customClientRequestRepository.findClientRequestAndJobDetailsByExecutorId(id))
-        .map(clientRequest -> Tuples.of(
-                clientRequest,
-                getJobExecutor(clientRequest.getJobExecutors(), id)
-            )
-        )
+    return findWithClientRequest(id)
         .doOnNext(tuples -> quartzUtil.runNow(tuples.getT2()))
         .map(result -> Boolean.TRUE);
   }
+
 }
