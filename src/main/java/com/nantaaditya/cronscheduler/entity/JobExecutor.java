@@ -66,7 +66,7 @@ public class JobExecutor extends BaseEntity {
         .id((String) row.get("e_id"))
         .createdBy((String) row.get("e_created_by"))
         .createdDate((LocalDate) row.get("e_created_date"))
-        .createdTime((LocalTime) row.get("e_created_tim"))
+        .createdTime((LocalTime) row.get("e_created_time"))
         .modifiedBy((String) row.get("e_modified_by"))
         .modifiedDate((LocalDate) row.get("e_modified_date"))
         .modifiedTime((LocalTime) row.get("e_modified_time"))
