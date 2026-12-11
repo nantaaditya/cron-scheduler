@@ -86,13 +86,14 @@ public class ClientRequest extends BaseEntity {
   }
 
   public String getFullApiPath() {
-    if (getPathParams() == null) return apiPath;
+    Map<String, String> params = getPathParams();
+    if (params == null) return apiPath;
 
-    getPathParams().entrySet()
-        .stream()
-        .forEach(path -> apiPath.replace("{"+path.getKey()+"}", path.getValue()));
-
-    return apiPath;
+    String fullApiPath = apiPath;
+    for (Map.Entry<String, String> param : params.entrySet()) {
+      fullApiPath = fullApiPath.replace("{" + param.getKey() + "}", param.getValue());
+    }
+    return fullApiPath;
   }
 
   public JobExecutor getJobExecutor(String jobExecutorId) {
