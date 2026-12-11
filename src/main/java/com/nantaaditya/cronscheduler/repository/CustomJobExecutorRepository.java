@@ -30,7 +30,7 @@ public class CustomJobExecutorRepository {
 
   public Mono<JobExecutor> updateById(JobExecutor jobExecutor) {
     return this.dbClient.sql(String.format("%s WHERE id = :id;", UPDATE_JOB_EXECUTOR))
-        .bind("clientId", jobExecutor.getId())
+        .bind("clientId", jobExecutor.getClientId())
         .bind("jobData", jobExecutor.getJobData())
         .bind("triggerCron", jobExecutor.getTriggerCron())
         .bind("active", jobExecutor.isActive())
