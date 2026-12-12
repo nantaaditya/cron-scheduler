@@ -70,4 +70,18 @@ class RestExceptionHandlerTest {
     verify(constraintViolation).getPropertyPath();
     verify(constraintViolation).getMessage();
   }
+
+  @Test
+  void optimisticLockingFailureException_returnsConflict() throws Exception {
+    var response = restExceptionHandler.optimisticLockingFailureException(
+        new org.springframework.dao.OptimisticLockingFailureException("stale"));
+
+    org.junit.jupiter.api.Assertions.assertFalse(response.isSuccess());
+    org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of("Conflict"),
+        response.getErrors().get("version"));
+    org.junit.jupiter.api.Assertions.assertEquals(org.springframework.http.HttpStatus.CONFLICT,
+        RestExceptionHandler.class
+            .getMethod("optimisticLockingFailureException", org.springframework.dao.OptimisticLockingFailureException.class)
+            .getAnnotation(org.springframework.web.bind.annotation.ResponseStatus.class).value());
+  }
 }

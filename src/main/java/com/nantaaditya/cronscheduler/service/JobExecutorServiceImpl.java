@@ -101,6 +101,7 @@ public class JobExecutorServiceImpl implements JobExecutorService {
       .flatMap(r -> customClientRequestRepository.findClientRequestAndJobDetailsByExecutorId(request.getJobExecutorId()))
       .flatMap(current -> clientRequestRepository.findById(request.getClientId())
           .flatMap(target -> update(current.getJobExecutor(request.getJobExecutorId()), target, request)))
+      .as(transactionalOperator::transactional)
       .doOnNext(tuples -> quartzUtil.updateJob(tuples.getT1()))
       .map(result -> JobExecutorResponseDTO.of(result.getT1(), result.getT2()));
   }
@@ -113,7 +114,6 @@ public class JobExecutorServiceImpl implements JobExecutorService {
     jobExecutor.putJobDataMap(clientRequest);
     jobExecutor.setModifiedDate(LocalDate.now());
     jobExecutor.setModifiedTime(LocalTime.now());
-    jobExecutor.setVersion(jobExecutor.getVersion() + 1);
 
     return customJobExecutorRepository.updateById(jobExecutor)
         .map(result -> Tuples.of(result, clientRequest));

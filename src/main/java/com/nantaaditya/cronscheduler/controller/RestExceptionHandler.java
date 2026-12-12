@@ -9,6 +9,7 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -52,6 +53,13 @@ public class RestExceptionHandler {
   public Response invalidParameterException(InvalidParameterException ex) {
     log.error("#ERROR - invalid parameter exception, ", ex);
     return Response.error(ex.getViolations());
+  }
+
+  @ResponseStatus(HttpStatus.CONFLICT)
+  @ExceptionHandler(OptimisticLockingFailureException.class)
+  public Response optimisticLockingFailureException(OptimisticLockingFailureException ex) {
+    log.warn("#ERROR - optimistic locking failure, ", ex);
+    return Response.error(Map.of("version", List.of("Conflict")));
   }
 
   private void putEntry(Map<String, List<String>> map, String key, String value) {

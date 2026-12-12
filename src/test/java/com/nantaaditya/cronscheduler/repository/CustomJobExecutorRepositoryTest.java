@@ -1,6 +1,7 @@
 package com.nantaaditya.cronscheduler.repository;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.nantaaditya.cronscheduler.controller.BaseController;
 import com.nantaaditya.cronscheduler.entity.JobExecutor;
@@ -9,6 +10,7 @@ import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.OptimisticLockingFailureException;
 
 class CustomJobExecutorRepositoryTest extends BaseController {
 
@@ -28,7 +30,33 @@ class CustomJobExecutorRepositoryTest extends BaseController {
 
   @Test
   void updateById_keepsClientId() {
-    JobExecutor saved = jobExecutorRepository.save(JobExecutor.builder()
+    JobExecutor saved = saveExecutor();
+
+    JobExecutor updated = customJobExecutorRepository.updateById(saved).block();
+
+    assertEquals(CLIENT_ID, updated.getClientId());
+  }
+
+  @Test
+  void updateById_incrementsVersion() {
+    JobExecutor saved = saveExecutor();
+
+    JobExecutor updated = customJobExecutorRepository.updateById(saved).block();
+
+    assertEquals(saved.getVersion() + 1, updated.getVersion());
+  }
+
+  @Test
+  void updateById_staleVersion_isRejected() {
+    JobExecutor saved = saveExecutor();
+    customJobExecutorRepository.updateById(saved).block();
+
+    assertThrows(OptimisticLockingFailureException.class,
+        () -> customJobExecutorRepository.updateById(saved).block());
+  }
+
+  private JobExecutor saveExecutor() {
+    return jobExecutorRepository.save(JobExecutor.builder()
         .id(EXECUTOR_ID)
         .clientId(CLIENT_ID)
         .jobName("b1-job")
@@ -38,9 +66,5 @@ class CustomJobExecutorRepositoryTest extends BaseController {
         .active(false)
         .build()
     ).block();
-
-    JobExecutor updated = customJobExecutorRepository.updateById(saved).block();
-
-    assertEquals(CLIENT_ID, updated.getClientId());
   }
 }
