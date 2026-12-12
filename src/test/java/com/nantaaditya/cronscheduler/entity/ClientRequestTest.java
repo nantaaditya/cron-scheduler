@@ -2,7 +2,7 @@ package com.nantaaditya.cronscheduler.entity;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import com.fasterxml.jackson.core.type.TypeReference;
+import tools.jackson.core.type.TypeReference;
 import com.nantaaditya.cronscheduler.util.JsonHelper;
 import java.util.List;
 import java.util.Map;

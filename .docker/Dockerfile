@@ -8,7 +8,7 @@ LABEL org.opencontainers.image.version=v.0.1.4
 LABEL JDK_VERSION=25
 LABEL JDK_DISTRIBUTION=eclipse-temurin
 LABEL JDK_BUILD_VERSION=25-jre-alpine-3.23
-LABEL SPRING_VERSION=3.5.16
+LABEL SPRING_VERSION=4.2.0
 
 ENV TZ=Asia/Jakarta
 

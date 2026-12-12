@@ -27,7 +27,7 @@ Secondary responsibilities:
 - Pluggable success/failure notification callbacks
 - Trace/span-correlated logging across concurrent, decoupled job executions
 
-**Runtime**: Spring Boot 3.5 · Java 25 · PostgreSQL (R2DBC)
+**Runtime**: Spring Boot 4.2 · Java 25 · PostgreSQL (R2DBC)
 
 ---
 

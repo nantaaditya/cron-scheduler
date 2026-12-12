@@ -1,7 +1,7 @@
 package com.nantaaditya.cronscheduler.listener;
 
 import com.nantaaditya.cronscheduler.util.KeyedSerialQueue;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.nantaaditya.cronscheduler.entity.ClientRequest;
 import com.nantaaditya.cronscheduler.entity.JobHistory;
 import com.nantaaditya.cronscheduler.entity.JobHistoryDetail;
@@ -19,7 +19,6 @@ import com.nantaaditya.cronscheduler.util.ReactorLogContext;
 import java.time.Duration;
 import java.util.Map;
 import java.util.function.Function;
-import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.quartz.JobExecutionContext;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -183,7 +182,6 @@ public class WebClientJobListener {
         ));
   }
 
-  @SneakyThrows
   private ClientRequest getClientRequest(EventContext eventContext) {
     return ClientRequest.fromJobData(eventContext.getClientRequest(objectMapper));
   }

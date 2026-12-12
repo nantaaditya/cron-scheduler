@@ -9,7 +9,7 @@ updates:
       spring-boot:
         patterns: ["org.springframework.boot:*"]
     ignore:
-      # Boot minors are upgraded on purpose (see the upgrade plan), not by a bot PR.
+      # Boot minors are upgraded on purpose, with a migration check, not by a bot PR.
       - dependency-name: "org.springframework.boot:spring-boot-starter-parent"
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
