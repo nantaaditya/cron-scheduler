@@ -99,15 +99,14 @@ public class JobExecutorServiceImpl implements JobExecutorService {
         }
       })
       .flatMap(r -> customClientRequestRepository.findClientRequestAndJobDetailsByExecutorId(request.getJobExecutorId()))
-      .flatMap(tuples -> update(tuples, request))
+      .flatMap(current -> clientRequestRepository.findById(request.getClientId())
+          .flatMap(target -> update(current.getJobExecutor(request.getJobExecutorId()), target, request)))
       .doOnNext(tuples -> quartzUtil.updateJob(tuples.getT1()))
       .map(result -> JobExecutorResponseDTO.of(result.getT1(), result.getT2()));
   }
 
-  private Mono<Tuple2<JobExecutor, ClientRequest>> update(ClientRequest clientRequest,
-      UpdateJobExecutorRequestDTO request) {
-    JobExecutor jobExecutor = clientRequest.getJobExecutor(request.getJobExecutorId());
-
+  private Mono<Tuple2<JobExecutor, ClientRequest>> update(JobExecutor jobExecutor,
+      ClientRequest clientRequest, UpdateJobExecutorRequestDTO request) {
     jobExecutor.setActive(request.isEnable());
     jobExecutor.setTriggerCron(request.getCronTriggerExpression());
     jobExecutor.setClientId(clientRequest.getId());

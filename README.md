@@ -381,8 +381,10 @@ All values are injectable via environment variables. Defaults are shown; every v
 |---|---|---|
 | `CONNECT_TIME_OUT` | `10` | WebClient connect timeout (seconds) for job HTTP calls |
 | `RESPONSE_TIME_OUT` | `10` | WebClient overall response timeout (seconds) |
-| `READ_TIME_OUT` | `10` | WebClient read timeout (seconds) |
+| `READ_TIME_OUT` | `10` | How long an idle pooled WebClient connection is kept (seconds) |
+| `DB_QUERY_TIME_OUT` | `10s` | Longest wait for one job history write |
 | `WRITE_TIME_OUT` | `10` | WebClient write timeout (seconds) |
+| `MAX_CONNECTION_PER_HOST` | `25` | Most simultaneous connections to one host for job HTTP calls |
 
 ### Quartz Scheduler
 

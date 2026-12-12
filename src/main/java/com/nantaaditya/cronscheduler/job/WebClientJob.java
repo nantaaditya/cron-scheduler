@@ -2,7 +2,6 @@ package com.nantaaditya.cronscheduler.job;
 
 import com.nantaaditya.cronscheduler.util.ReactorEventBus;
 import lombok.extern.slf4j.Slf4j;
-import org.quartz.DisallowConcurrentExecution;
 import org.quartz.Job;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
@@ -14,7 +13,6 @@ import reactor.core.scheduler.Schedulers;
 
 @Slf4j
 @Component
-@DisallowConcurrentExecution
 public class WebClientJob implements Job {
 
   @Autowired

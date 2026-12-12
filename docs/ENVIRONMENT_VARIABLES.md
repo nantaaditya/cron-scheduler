@@ -67,8 +67,10 @@ Before deploying to production, verify:
 |-------------------|-----------------------------------------------------------------|---------|---------|----------|-------------|---------------|------------|-------|
 | CONNECT_TIME_OUT  | WebClient connect timeout (seconds) for job HTTP calls          | Integer | `10`    | No       |             |               |            |       |
 | RESPONSE_TIME_OUT | WebClient overall response timeout (seconds) for job HTTP calls | Integer | `10`    | No       |             |               |            |       |
-| READ_TIME_OUT     | WebClient read timeout (seconds) for job HTTP calls             | Integer | `10`    | No       |             |               |            |       |
+| READ_TIME_OUT     | Idle time (seconds) before a pooled job connection is closed    | Integer | `10`    | No       |             |               |            |       |
+| DB_QUERY_TIME_OUT | Longest wait for one job history write (e.g. `10s`)             | Duration| `10s`   | No       |             |               |            |       |
 | WRITE_TIME_OUT    | WebClient write timeout (seconds) for job HTTP calls            | Integer | `10`    | No       |             |               |            |       |
+| MAX_CONNECTION_PER_HOST| Most simultaneous connections to one host for job HTTP calls    | Integer | `25`    | No       |             |               |            |       |
 
 ---
 

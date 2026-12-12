@@ -13,6 +13,7 @@ public class JobProperties {
   @Data
   @NoArgsConstructor
   public static class WebClient {
+    private int maxConnectionPerHost = 25;
     private int connectTimeOut;
     private int responseTimeOut;
     private int readTimeOut;
