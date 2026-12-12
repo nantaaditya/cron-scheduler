@@ -939,6 +939,12 @@ else id found
     Service -> QuartzUtil: runNow(jobExecutor)
     Service --> Controller: true
     Controller --> Client: 200 success response
+    note over QuartzUtil, Client
+        The response does not wait for the call.
+        Quartz fires WebClientJob, which publishes to the event bus;
+        the run then waits in the per-executor queue and is recorded
+        in job_history (see "Job run flow" in the README).
+    end note
 end
 @enduml
 ```

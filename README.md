@@ -62,6 +62,42 @@ Secondary responsibilities:
                           └────────────────┘ └──────────────────────┘
 ```
 
+### Job run flow
+
+What happens from a Quartz trigger (or `_run`) to the stored result. Runs of one job executor go through the same queue; different executors run in parallel.
+
+```mermaid
+sequenceDiagram
+    participant Q as Quartz (WebClientJob)
+    participant Bus as ReactorEventBus
+    participant L as WebClientJobListener
+    participant K as KeyedSerialQueue
+    participant DB as Postgres (R2DBC)
+    participant C as JobRequestCaller
+    participant T as Client endpoint
+    participant N as NotificationCallback
+
+    Q->>Bus: publish JobExecutionContext
+    Bus->>L: event
+    L->>K: enqueue(jobExecutorId, run)
+    Note over K: waits until the previous run<br/>of this executor has finished
+    K->>L: start run
+    L->>DB: save job_history (STARTING), timeout DB_QUERY_TIME_OUT
+    L->>C: prepare request (client, headers, timeout)
+    L->>DB: save job_history (RUNNING)
+    C->>T: HTTP call (shared pool, per-request timeout)
+    alt 2xx response
+        T-->>C: response
+        L->>DB: save job_history (FINISH) + detail
+        L->>N: notifySuccess
+    else non-2xx, connection error or timeout
+        T--xC: error
+        L->>DB: save job_history (FAILED) + detail
+        L->>N: notifyFailed
+    end
+    Note over L,DB: if a database write fails or times out, this run is<br/>logged and dropped; the queue and later runs continue
+```
+
 ### Key design decisions
 
 **Event-bus decoupling of the Quartz thread pool**
