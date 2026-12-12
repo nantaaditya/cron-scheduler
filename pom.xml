@@ -19,7 +19,7 @@
   <description>cron-scheduler</description>
 
   <properties>
-    <java.version>21</java.version>
+    <java.version>25</java.version>
     <awaitility.version>4.3.0</awaitility.version>
     <jacoco.version>0.8.14</jacoco.version>
     <logbook.version>3.12.3</logbook.version>

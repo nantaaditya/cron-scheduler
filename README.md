@@ -27,7 +27,7 @@ Secondary responsibilities:
 - Pluggable success/failure notification callbacks
 - Trace/span-correlated logging across concurrent, decoupled job executions
 
-**Runtime**: Spring Boot 3.5 · Java 21 · PostgreSQL (R2DBC)
+**Runtime**: Spring Boot 3.5 · Java 25 · PostgreSQL (R2DBC)
 
 ---
 
@@ -441,7 +441,7 @@ All values are injectable via environment variables. Defaults are shown; every v
 
 ## Local Development
 
-**Prerequisites**: JDK 21, Maven (or the bundled `./mvnw`), a running PostgreSQL instance (or Docker).
+**Prerequisites**: JDK 25, Maven (or the bundled `./mvnw`), a running PostgreSQL instance (or Docker).
 
 Every setting has a default, so the app runs locally with zero environment variables — schema is applied automatically from `src/main/resources/ddl.sql` on startup.
 
@@ -477,23 +477,6 @@ docker build -f .docker/Dockerfile -t nantaaditya/cron-scheduler:0.0.1 .
 Run Image
 ```shell
 docker run --env-file .deployment/.env.local --name cron-scheduler -p 1000:1000 -m512m nantaaditya/cron-scheduler:0.0.1
-```
-
-### Build & deploy OpenJ9 image
-
-Build Jar
-```shell
-mvn install -DskipTests
-```
-
-Build Image
-```shell
-docker build -f .docker/Dockerfile-Openj9 -t nantaaditya/cron-scheduler:0.0.1-o9 .
-```
-
-Run Image
-```shell
-docker run --env-file .deployment/.env.local --name cron-scheduler-o9 -p 1000:1000 -m512m nantaaditya/cron-scheduler:0.0.1-o9
 ```
 
 ### Build & deploy GraalVM image
