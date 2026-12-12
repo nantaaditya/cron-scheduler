@@ -1,4 +1,4 @@
-server.port: ${SERVER_PORT:1000}
+server.port: ${SERVER_PORT:8080}
 
 spring:
   application.name: cron-scheduler
@@ -44,9 +44,11 @@ cron.quartz:
   misfire-threshold: ${QUARTZ_MISFIRE_THRESHOLD:60000}
 
 management:
-  endpoints.web.exposure.include: '*'
+  server:
+    port: ${ACTUATOR_PORT:1100}
+  endpoints.web.exposure.include: ${ACTUATOR_EXPOSURE_INCLUDE:*}
   metrics.distribution.percentiles-histogram:
     http.server.requests: true
   tracing:
-    sampling.probability: 1.0
+    sampling.probability: ${ACTUATOR_SAMPLING:1.0}
 
