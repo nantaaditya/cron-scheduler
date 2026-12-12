@@ -1,6 +1,6 @@
 package com.nantaaditya.cronscheduler.service;
 
-import com.fasterxml.jackson.core.type.TypeReference;
+import tools.jackson.core.type.TypeReference;
 import com.nantaaditya.cronscheduler.entity.JobHistory;
 import com.nantaaditya.cronscheduler.entity.JobHistoryDetail;
 import com.nantaaditya.cronscheduler.model.response.JobHistoryResponseDTO;
@@ -16,7 +16,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
-import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.reactive.TransactionalOperator;
@@ -75,7 +74,6 @@ public class JobHistoryServiceImpl implements JobHistoryService {
         .build();
   }
 
-  @SneakyThrows
   private Object toResult(Json resultDetail) {
     if (resultDetail == null) return null;
 

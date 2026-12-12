@@ -1,55 +1,45 @@
-FROM ghcr.io/graalvm/native-image:22.3.3 AS builder
+# syntax=docker/dockerfile:1
+# GraalVM native image. Builds from source, so it needs the whole repository as build context:
+#   docker build -f .docker/Dockerfile-GraalVM -t cron-scheduler:native .
+# The native build needs several GB of memory; give Docker at least 8 GB.
+ARG BUILDER_IMAGE=ghcr.io/graalvm/native-image-community:25
+ARG RUNTIME_IMAGE=bellsoft/alpaquita-linux-base:glibc
 
-# Install Maven
-# Source: https://dlcdn.apache.org/maven/maven-3/3.9.5/binaries/apache-maven-3.9.5-bin.tar.gz
-ARG USER_HOME_DIR="/root"
-ARG SHA=4810523ba025104106567d8a15a8aa19db35068c8c8be19e30b219a1d7e83bcab96124bf86dc424b1cd3c5edba25d69ec0b31751c136f88975d15406cab3842b
-ARG MAVEN_DOWNLOAD_URL=https://dlcdn.apache.org/maven/maven-3/3.9.5/binaries/apache-maven-3.9.5-bin.tar.gz
-
-RUN mkdir -p /usr/share/maven /usr/share/maven/ref /tmp
-COPY .build/apache-maven-3.9.5-bin.tar.gz /tmp/apache-maven.tar.gz
-RUN echo "${SHA} /tmp/apache-maven.tar.gz" | sha512sum -c - \
-  && tar -xzf /tmp/apache-maven.tar.gz -C /usr/share/maven --strip-components=1 \
-  && rm -f /tmp/apache-maven.tar.gz \
-  && ln -s /usr/share/maven/bin/mvn /usr/bin/mvn
-
-ENV MAVEN_HOME /usr/share/maven
-ENV MAVEN_CONFIG "$USER_HOME_DIR/.m2"
-
-# Set the working directory to /home/app
+FROM ${BUILDER_IMAGE} AS builder
 WORKDIR /build
+COPY .mvn .mvn
+COPY mvnw pom.xml ./
+COPY src src
+RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -ntp -Pnative -DskipTests package
 
-# Copy the source code into the image for building
-COPY . /build
-
-# Build
-RUN --mount=type=cache,target=${MAVEN_CONFIG} mvn -X -Pnative native:compile
-
-# The deployment Image
-FROM docker.io/oraclelinux:10-slim
+FROM ${RUNTIME_IMAGE}
 
 LABEL org.opencontainers.image.authors=nantaaditya
 LABEL org.opencontainers.image.url=https://hub.docker.com/repository/docker/nantaaditya/cron-scheduler/
 LABEL org.opencontainers.image.source=https://github.com/nantaaditya/cron-scheduler
-LABEL org.opencontainers.image.title=cron-scheduler
-LABEL org.opencontainers.image.version=v.0.1.4
-LABEL JDK_VERSION=21
-LABEL JDK_DISTRIBUTION=graalvm
-LABEL JDK_BUILD_VERSION=22.3.3
-LABEL SPRING_VERSION=3.5.10
+LABEL org.opencontainers.image.title=cron-scheduler-native
+LABEL JDK_VERSION=25
+LABEL JDK_DISTRIBUTION=graalvm-community
 
 ENV TZ=Asia/Jakarta
 
-RUN mkdir app
-RUN mkdir app/logs
-
-# Copy the native executable into the containers
-COPY --from=builder /build/target/db-migration /app
-
-# Remove unused file & directory
-RUN rm -rf /usr/share/maven/*
-RUN rm -rf /usr/share/maven/ref/*
-RUN rm -rf /build/*
+# Run as a non-root user. The binary is owned by root and read-only to it; only /app/logs is writable.
+RUN addgroup -S -g 10001 app \
+  && adduser -S -H -u 10001 -G app -s /sbin/nologin app
 
 WORKDIR /app
-ENTRYPOINT ["/app/db-migration"]
+RUN mkdir logs && chown app:app logs
+COPY --from=builder /build/target/cron-scheduler /app/cron-scheduler
+
+USER app
+
+# Heap is a share of the container limit. Replace NATIVE_OPTS to change it. A native image has its
+# own option names: -XX:MaxRAMPercentage is rejected and the process exits before it starts.
+ENV NATIVE_OPTS="-XX:MaximumHeapSizePercent=90 -XX:+ExitOnOutOfMemoryError"
+
+# Traffic is served on SERVER_PORT (default 8080) and actuator on its own ACTUATOR_PORT (default
+# 1100). Both stay above 1023 so a non-root user can bind them, also on Kubernetes. EXPOSE only
+# documents the defaults. Health probing is left to the infrastructure, not baked into the image.
+EXPOSE 8080 1100
+
+ENTRYPOINT ["sh", "-c", "exec /app/cron-scheduler $NATIVE_OPTS"]

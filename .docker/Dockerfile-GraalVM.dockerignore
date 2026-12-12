@@ -1,0 +1,7 @@
+# Used instead of the root .dockerignore when building Dockerfile-GraalVM, which needs the sources.
+.git
+.github
+.idea
+target
+docs
+**/.DS_Store

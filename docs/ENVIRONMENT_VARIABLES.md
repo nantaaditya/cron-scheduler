@@ -1,7 +1,7 @@
 # Environment Variables Reference
 
 > Auto-generated from `src/main/resources/application.yml`.
-> Last updated: 2026-07-13
+> Last updated: 2026-12-12
 
 ## Legend
 
@@ -21,10 +21,14 @@ Before deploying to production, verify:
 - [ ] `DB_PASS` is rotated from the default placeholder value
 - [ ] `DB_POOL_SIZE` / `DB_MAX_POOL_SIZE` are sized for expected production load
 - [ ] `APP_LOG_LEVEL` is not left at `DEBUG`/`TRACE` in production
-- [ ] `QUARTZ_JOB_STORE_CLASS` — confirm `RAMJobStore` (in-memory, non-persistent) is acceptable, or switch to a JDBC job store if job state must survive restarts
+- [ ] `QUARTZ_JOB_STORE_CLASS` is left at `RAMJobStore`. Nothing is lost on a restart: every job is scheduled again from the `job_executor` table at startup. A JDBC job store is not supported (no Quartz tables, no datasource)
 - [ ] `QUARTZ_THREAD_COUNT` matches the concurrency the scheduler is expected to handle
 - [ ] `CONNECT_TIME_OUT`, `RESPONSE_TIME_OUT`, `READ_TIME_OUT`, `WRITE_TIME_OUT` are tuned for production network conditions
-- [ ] `management.endpoints.web.exposure.include: '*'` (all Actuator endpoints exposed) is reviewed and restricted for production
+- [ ] `ACTUATOR_EXPOSURE_INCLUDE` is restricted for production (the default `*` exposes all Actuator endpoints, including `env` and `configprops`)
+- [ ] `ACTUATOR_PORT` is reachable by the probes and the metrics scraper only, not by API clients
+- [ ] `logfile` and `loggers` are not exposed: `/actuator/logfile` returns the application log, which contains the request headers of every client request (including `Authorization`), and `POST /actuator/loggers/{name}` changes log levels without authentication (see [actuator.md](actuator.md))
+- [ ] Liveness and readiness probes point at `/actuator/health/liveness` and `/actuator/health/readiness` on `ACTUATOR_PORT` (the image has no `HEALTHCHECK`)
+- [ ] The container has a memory limit: the heap is a percentage of it (`JAVA_OPTS` / `NATIVE_OPTS`)
 
 ---
 
@@ -32,7 +36,10 @@ Before deploying to production, verify:
 
 | Variable    | Description                          | Type    | Default | Required | Sensitivity | Nonprod Value | Prod Value | Notes |
 |-------------|--------------------------------------|---------|---------|----------|-------------|---------------|------------|-------|
-| SERVER_PORT | HTTP port the application listens on | Integer | `1000`  | No       |             |               |            |       |
+| SERVER_PORT               | HTTP port of the REST API and Swagger UI                                      | Integer | `8080`  | No       |             |               |                       | Above 1023, so a non-root container can bind it on Kubernetes                    |
+| ACTUATOR_PORT             | Separate port for Actuator (`/actuator/**`: health, Prometheus, Quartz, ...)  | Integer | `1100`  | No       |             |               |                       | Not served on `SERVER_PORT`. Do not publish it to API clients, use it for probes and scraping |
+| ACTUATOR_EXPOSURE_INCLUDE | Actuator endpoints to expose                                                  | String  | `*`     | No       |             |               | `health,prometheus`   | `*` also exposes `env`, `configprops` and `loggers`. Restrict in production      |
+| ACTUATOR_SAMPLING         | Share of requests that are traced (`1.0` = all)                               | Double  | `1.0`   | No       |             |               |                       | Lower it under high traffic to reduce tracing overhead                           |
 
 ---
 
@@ -83,5 +90,17 @@ Before deploying to production, verify:
 | QUARTZ_THREAD_NAME       | Base name for Quartz worker threads                                 | String       | `cron-scheduler`                    | No       |             |               |            |                                                                                                        |
 | QUARTZ_THREAD_COUNT      | Number of worker threads in the Quartz thread pool                  | Integer      | `20`                                | No       |             |               |            |                                                                                                        |
 | QUARTZ_THREAD_PRIORITY   | Thread priority for Quartz worker threads                           | Integer      | `5`                                 | No       |             |               |            |                                                                                                        |
-| QUARTZ_JOB_STORE_CLASS   | Fully-qualified class name of the Quartz job store implementation   | String       | `org.quartz.simpl.RAMJobStore`      | No       |             |               |            | In-memory store — job state does not survive a restart unless changed to a persistent (JDBC) job store |
+| QUARTZ_JOB_STORE_CLASS   | Fully-qualified class name of the Quartz job store implementation   | String       | `org.quartz.simpl.RAMJobStore`      | No       |             |               |            | In-memory store, and the only supported one. Jobs are scheduled again from the `job_executor` table at startup, so nothing is lost on a restart. A JDBC store would need Quartz tables and a datasource, which this app does not have |
 | QUARTZ_MISFIRE_THRESHOLD | Quartz misfire threshold                                            | Integer (ms) | `60000`                             | No       |             |               |            | Value is in milliseconds                                                                               |
+
+---
+
+## 6. Container Image
+
+Set on the container, not read from `application.yml`. See the Docker sections of the README.
+
+| Variable        | Description                                                                 | Type   | Default                                                                                                               | Required | Sensitivity | Nonprod Value | Prod Value | Notes |
+|-----------------|-----------------------------------------------------------------------------|--------|-----------------------------------------------------------------------------------------------------------------------|----------|-------------|---------------|------------|-------|
+| JAVA_OPTS       | JVM flags of the JVM image. Replace it to change the defaults               | String | `-XX:MaxRAMPercentage=90 -XX:+ExitOnOutOfMemoryError -XX:-UsePerfData --enable-native-access=ALL-UNNAMED`            | No       |             |               |            | The heap is 90% of the container memory limit. Run with a limit |
+| JAVA_OPTS_EXTRA | Extra JVM flags added after `JAVA_OPTS`                                     | String | empty                                                                                                                 | No       |             |               |            | Use this to add flags without losing the defaults |
+| NATIVE_OPTS     | Runtime flags of the GraalVM native image (`Dockerfile-GraalVM`)            | String | `-XX:MaximumHeapSizePercent=90 -XX:+ExitOnOutOfMemoryError`                                                           | No       |             |               |            | Native-image option names: `-XX:MaxRAMPercentage` is rejected and the process exits |

@@ -1,0 +1,4 @@
+# The image only needs the built jar. Everything else (sources, git history, the 165 MB native
+# binary under target/) would only slow the build context upload down.
+*
+!target/*.jar

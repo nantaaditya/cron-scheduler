@@ -27,7 +27,7 @@ Secondary responsibilities:
 - Pluggable success/failure notification callbacks
 - Trace/span-correlated logging across concurrent, decoupled job executions
 
-**Runtime**: Spring Boot 3.5 · Java 21 · PostgreSQL (R2DBC)
+**Runtime**: Spring Boot 4.2 · Java 25 · PostgreSQL (R2DBC)
 
 ---
 
@@ -60,6 +60,42 @@ Secondary responsibilities:
                           │ R2DBC (Postgres)│ │ NotificationCallback│
                           │ job_history*    │ │ (pluggable bean)     │
                           └────────────────┘ └──────────────────────┘
+```
+
+### Job run flow
+
+What happens from a Quartz trigger (or `_run`) to the stored result. Runs of one job executor go through the same queue; different executors run in parallel.
+
+```mermaid
+sequenceDiagram
+    participant Q as Quartz (WebClientJob)
+    participant Bus as ReactorEventBus
+    participant L as WebClientJobListener
+    participant K as KeyedSerialQueue
+    participant DB as Postgres (R2DBC)
+    participant C as JobRequestCaller
+    participant T as Client endpoint
+    participant N as NotificationCallback
+
+    Q->>Bus: publish JobExecutionContext
+    Bus->>L: event
+    L->>K: enqueue(jobExecutorId, run)
+    Note over K: waits until the previous run<br/>of this executor has finished
+    K->>L: start run
+    L->>DB: save job_history (STARTING), timeout DB_QUERY_TIME_OUT
+    L->>C: prepare request (client, headers, timeout)
+    L->>DB: save job_history (RUNNING)
+    C->>T: HTTP call (shared pool, per-request timeout)
+    alt 2xx response
+        T-->>C: response
+        L->>DB: save job_history (FINISH) + detail
+        L->>N: notifySuccess
+    else non-2xx, connection error or timeout
+        T--xC: error
+        L->>DB: save job_history (FAILED) + detail
+        L->>N: notifyFailed
+    end
+    Note over L,DB: if a database write fails or times out, this run is logged and dropped<br/>and the queue and later runs continue
 ```
 
 ### Key design decisions
@@ -193,219 +229,61 @@ Interactive docs: `http://localhost:{SERVER_PORT}/swagger-ui.html`
 
 ---
 
-### Client Request — `/api/client_request`
+### Quick start
 
-#### `POST /api/client_request`
+```bash
+# 1. a reusable request template
+curl -s -X POST localhost:8080/api/client_request -H 'Content-Type: application/json' -d '{
+  "clientName": "weather-alert-webhook", "httpMethod": "POST",
+  "baseUrl": "https://api.example.com", "apiPath": "/v1/notify",
+  "pathParams": {}, "queryParams": {}, "headers": {},
+  "payload": { "message": "daily weather check" }, "timeoutInMillis": 5000 }'
+# -> { "success": true, "data": { "id": "0h3x9k2qz0001", ... } }
 
-Creates a reusable HTTP request template.
+# 2. a job that fires it every 5 minutes (use the id from step 1)
+curl -s -X POST localhost:8080/api/job_executor -H 'Content-Type: application/json' -d '{
+  "clientId": "0h3x9k2qz0001", "cronTriggerExpression": "0 */5 * * * ?",
+  "enable": true, "jobName": "weather-alert-every-5-min" }'
 
-**Request**
-```json
-{
-  "clientName": "weather-alert-webhook",
-  "httpMethod": "POST",
-  "baseUrl": "https://api.example.com",
-  "apiPath": "/v1/notify",
-  "pathParams": {},
-  "queryParams": { "source": "cron-scheduler" },
-  "headers": { "Authorization": ["Bearer <token>"] },
-  "payload": { "message": "daily weather check" },
-  "timeoutInMillis": 5000
-}
+# 3. run it now (JOB_ID is the jobExecutorId from step 2), then read the outcome
+curl -s localhost:8080/api/job_executor/$JOB_ID/_run
+curl -s 'localhost:8080/api/job_history?page=0&size=10'
 ```
 
-**Response `200`**
-```json
-{
-  "success": true,
-  "data": {
-    "id": "0h3x9k2qz0001",
-    "clientName": "weather-alert-webhook",
-    "httpMethod": "POST",
-    "baseUrl": "https://api.example.com",
-    "apiPath": "/v1/notify",
-    "queryParams": { "source": "cron-scheduler" },
-    "headers": { "Authorization": ["Bearer <token>"] },
-    "timeoutInMillis": 5000,
-    "payload": { "message": "daily weather check" }
-  }
-}
-```
+### Endpoints
 
-**Response `400`** — `clientName` already registered
-```json
-{ "success": false, "errors": { "clientName": ["AlreadyExists"] } }
-```
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/client_request` | Create a request template |
+| PUT | `/api/client_request` | Update a template, looked up by `clientName` |
+| GET | `/api/client_request` | List templates (`page`, `size`, default 10) |
+| GET | `/api/client_request/{clientId}` | Fetch one template |
+| DELETE | `/api/client_request/{clientId}` | Delete a template and its job executors |
+| POST | `/api/job_executor` | Create and schedule a job |
+| PUT | `/api/job_executor` | Update a job and re-sync its trigger |
+| GET | `/api/job_executor` | List jobs (`page`, `size`, default **1**) |
+| GET | `/api/job_executor/{id}` | Fetch one job |
+| DELETE | `/api/job_executor/{id}` | Delete a job and unschedule it |
+| PUT | `/api/job_executor/{id}/_toggle/{enable}` | Enable or disable a job |
+| GET | `/api/job_executor/{id}/_run` | Run a job now |
+| GET | `/api/job_history` | List runs (`page`, `size`, default 10) |
+| DELETE | `/api/job_history?retentionDays=30` | Purge old history |
 
-#### `PUT /api/client_request`
-
-Updates a client request template, looked up by **`clientName`** (not id). Cascades any cron trigger changes to linked job executors.
-
-**Response `400`** — no template with this `clientName` exists: `{ "clientName": ["NotExists"] }`
-
-#### `GET /api/client_request?page=0&size=10`
-
-Lists client request templates, oldest first.
-
-#### `GET /api/client_request/{clientId}`
-
-Fetches one template by id. **Response `400`**: `{ "clientId": ["NotExists"] }`
-
-#### `DELETE /api/client_request/{clientId}`
-
-Deletes a template and cascades deletion (and Quartz unscheduling) to its linked job executors. **Response `400`**: `{ "clientId": ["NotExists"] }`
-
----
-
-### Job Executor — `/api/job_executor`
-
-#### `POST /api/job_executor`
-
-Creates a cron-triggered job bound to an existing Client Request and schedules it in Quartz.
-
-**Request**
-```json
-{
-  "clientId": "0h3x9k2qz0001",
-  "cronTriggerExpression": "0 */5 * * * ?",
-  "enable": true,
-  "jobName": "weather-alert-every-5-min"
-}
-```
-
-**Response `200`**
-```json
-{
-  "success": true,
-  "data": {
-    "jobExecutorId": "0h3xa1r4z0002",
-    "jobName": "weather-alert-every-5-min",
-    "jobGroup": "WEB_CLIENT_JOB_GROUP",
-    "triggerCron": "0 */5 * * * ?",
-    "enable": true,
-    "clientRequest": { "id": "0h3x9k2qz0001", "clientName": "weather-alert-webhook" }
-  }
-}
-```
-
-**Response `400`** — `{ "clientId": ["NotExists"] }` and/or `{ "jobName": ["AlreadyExists"] }`
-
-#### `PUT /api/job_executor`
-
-Updates a job executor (identified by `jobExecutorId`) and re-syncs the Quartz trigger. A different `clientId` moves the job executor to that client request. **Response `400`**: `clientId`/`jobExecutorId` `NotExists`. **Response `409`**: `{ "version": ["Conflict"] }` — another request changed the job executor meanwhile; retry.
-
-#### `GET /api/job_executor?page=0&size=10`
-
-Lists job executors with their linked client request.
-
-#### `GET /api/job_executor/{id}`
-
-Fetches one job executor by id. **Response `400`**: `{ "id": ["NotExists"] }`
-
-#### `DELETE /api/job_executor/{id}`
-
-Deletes a job executor and unschedules its Quartz trigger. **Response `400`**: `{ "id": ["NotExists"] }`
-
-#### `PUT /api/job_executor/{id}/_toggle/{enable}`
-
-Enables or disables a job executor without deleting it (e.g. `PUT /api/job_executor/0h3xa1r4z0002/_toggle/false`). **Response `409`** as for update.
-
-#### `GET /api/job_executor/{id}/_run`
-
-Triggers an instant, one-off run outside the cron schedule. If a call of the same job executor is still running, the run waits and starts after it.
-
----
-
-### Job History — `/api/job_history`
-
-#### `GET /api/job_history?page=0&size=10`
-
-Lists execution history, including the request snapshot and captured result per run. `status` is `STARTING`, `RUNNING`, `FINISH` or `FAILED`; `clientRequest` and `result` are omitted for a run with no detail record yet.
-
-**Response `200`**
-```json
-{
-  "success": true,
-  "data": [
-    {
-      "id": "0h3xb7m9z0003",
-      "jobExecutorId": "0h3xa1r4z0002",
-      "executedDate": "2026-07-13",
-      "executedTime": "09:05:00",
-      "status": "FINISH",
-      "triggerCron": "0 */5 * * * ?",
-      "clientRequest": { "message": "daily weather check" },
-      "result": { "status": 200 }
-    }
-  ]
-}
-```
-
-#### `DELETE /api/job_history?retentionDays=30`
-
-Purges history (and its detail rows) older than `retentionDays` (default `30`).
+The fields, validation rules, every response code and the sequence flow of each endpoint are in
+[docs/api-reference.md](docs/api-reference.md). The operational endpoints on `ACTUATOR_PORT`
+(probes, Prometheus, Quartz) are in [docs/actuator.md](docs/actuator.md).
 
 ---
 
 ## Configuration
 
-All values are injectable via environment variables. Defaults are shown; every variable in this project has a default, so nothing is strictly required to start locally.
-
-### Server
-
-| Variable | Default | Description |
-|---|---|---|
-| `SERVER_PORT` | `1000` | HTTP port the application listens on |
-
-### Database (R2DBC)
-
-| Variable | Default | Description |
-|---|---|---|
-| `DB_URL` | `r2dbc:postgresql://localhost:5432/cron_db` | R2DBC connection URL |
-| `DB_USER` | `user` | Database username |
-| `DB_PASS` | `password` | Database password |
-| `DB_POOL_SIZE` | `5` | Initial R2DBC connection pool size |
-| `DB_MAX_POOL_SIZE` | `10` | Maximum R2DBC connection pool size |
-| `DB_IDLE_TIME` | `30s` | Maximum time a pooled connection may sit idle |
-| `DB_LIFE_TIME` | `60S` | Maximum lifetime of a pooled connection |
-
-### Logging
-
-| Variable | Default | Description |
-|---|---|---|
-| `APP_LOG_LEVEL` | `INFO` | Root logging level |
-| `WEB_CLIENT_JOB_LOG_LEVEL` | `DEBUG` | Logging level for `reactor.netty.http.client` (WebClient HTTP traffic) |
-| `LOG_NAME` | `cron-scheduler.log` | Log file name written under `logs/` |
-| `MAX_LOG_HISTORY` | `14` | Number of days of rolled log files to retain |
-
-### Web Client Job
-
-| Variable | Default | Description |
-|---|---|---|
-| `CONNECT_TIME_OUT` | `10` | WebClient connect timeout (seconds) for job HTTP calls |
-| `RESPONSE_TIME_OUT` | `10` | WebClient overall response timeout (seconds); a client request's own `timeoutInMillis` above `0` replaces it |
-| `READ_TIME_OUT` | `10` | How long an idle pooled WebClient connection is kept (seconds) |
-| `DB_QUERY_TIME_OUT` | `10s` | Longest wait for one job history write |
-| `WRITE_TIME_OUT` | `10` | WebClient write timeout (seconds) |
-| `MAX_CONNECTION_PER_HOST` | `25` | Most simultaneous connections to one host for job HTTP calls |
-
-### Quartz Scheduler
-
-| Variable | Default | Description |
-|---|---|---|
-| `QUARTZ_INSTANCE_NAME` | `cron-scheduler` | Quartz scheduler instance name |
-| `QUARTZ_THREAD_POOL_CLASS` | `org.quartz.simpl.SimpleThreadPool` | Quartz thread pool implementation |
-| `QUARTZ_THREAD_NAME` | `cron-scheduler` | Base name for Quartz worker threads |
-| `QUARTZ_THREAD_COUNT` | `20` | Number of worker threads in the Quartz thread pool |
-| `QUARTZ_THREAD_PRIORITY` | `5` | Thread priority for Quartz worker threads |
-| `QUARTZ_JOB_STORE_CLASS` | `org.quartz.simpl.RAMJobStore` | Quartz job store implementation — in-memory, does not survive a restart unless changed to a persistent JDBC store |
-| `QUARTZ_MISFIRE_THRESHOLD` | `60000` | Quartz misfire threshold (ms) |
+Everything is set through environment variables, and every variable has a default, so nothing is required to start locally. The full list (name, default, type, whether it is required, and what it does), the secrets, and the go-live checklist are in [docs/ENVIRONMENT_VARIABLES.md](docs/ENVIRONMENT_VARIABLES.md).
 
 ---
 
 ## Local Development
 
-**Prerequisites**: JDK 21, Maven (or the bundled `./mvnw`), a running PostgreSQL instance (or Docker).
+**Prerequisites**: JDK 25, Maven (or the bundled `./mvnw`), a running PostgreSQL instance (or Docker).
 
 Every setting has a default, so the app runs locally with zero environment variables — schema is applied automatically from `src/main/resources/ddl.sql` on startup.
 
@@ -423,14 +301,31 @@ docker run --name cron-scheduler-db -e POSTGRES_DB=cron_db \
 ```
 
 Once running:
-- Swagger UI: `http://localhost:{SERVER_PORT}/swagger-ui.html`
-- Actuator: `http://localhost:{SERVER_PORT}/actuator`
+- Swagger UI: `http://localhost:{SERVER_PORT}/swagger-ui.html` (default `8080`)
+- Actuator: `http://localhost:{ACTUATOR_PORT}/actuator` (default `1100`, not served on the API port)
+
+### Runtime ports
+
+The API and Actuator listen on separate ports, so the API port can be published to clients while Actuator stays reachable only by the infrastructure.
+
+```mermaid
+flowchart LR
+    Clients["API clients"] -->|"SERVER_PORT 8080<br/>REST API, Swagger UI"| App
+    Infra["Kubernetes probes, Prometheus"] -->|"ACTUATOR_PORT 1100<br/>/actuator/health/liveness, /readiness, /prometheus"| App
+    subgraph Container["cron-scheduler container (non-root, uid 10001)"]
+        App["Spring Boot, two Netty servers"]
+        Quartz["Quartz scheduler"]
+        App --- Quartz
+    end
+    App -->|"R2DBC"| DB[("PostgreSQL")]
+    Quartz -->|"scheduled HTTP call"| Target["Client endpoints"]
+```
 
 ### Build & deploy image
 
 Build Jar
 ```shell
-mvn install -DskipTests
+./mvnw -B -ntp package -DskipTests
 ```
 
 Build Image
@@ -440,27 +335,23 @@ docker build -f .docker/Dockerfile -t nantaaditya/cron-scheduler:0.0.1 .
 
 Run Image
 ```shell
-docker run --env-file .deployment/.env.local --name cron-scheduler -p 1000:1000 -m512m nantaaditya/cron-scheduler:0.0.1
+docker run --env-file .deployment/.env.local --name cron-scheduler -p 8080:8080 -p 1100:1100 -m512m nantaaditya/cron-scheduler:0.0.1
 ```
 
-### Build & deploy OpenJ9 image
-
-Build Jar
-```shell
-mvn install -DskipTests
-```
-
-Build Image
-```shell
-docker build -f .docker/Dockerfile-Openj9 -t nantaaditya/cron-scheduler:0.0.1-o9 .
-```
-
-Run Image
-```shell
-docker run --env-file .deployment/.env.local --name cron-scheduler-o9 -p 1000:1000 -m512m nantaaditya/cron-scheduler:0.0.1-o9
-```
+About the image:
+- **Base**: BellSoft Liberica JRE 25 on Alpaquita (`jre-25-slim-musl`), `amd64` and `arm64`. The build fails when the JDK is older than 25.0.5.1 (CVE-2026-114938, "Java4Shell").
+- **Non-root**: runs as uid `10001`. The code is read-only for that user, only `/app/logs` is writable.
+- **Layered jar**: dependencies and application code are separate layers, so a release that changes only the code pushes a few hundred KB.
+- **Heap**: a share of the container limit, not a fixed size. `JAVA_OPTS` holds the defaults (`-XX:MaxRAMPercentage=90 -XX:+ExitOnOutOfMemoryError -XX:-UsePerfData --enable-native-access=ALL-UNNAMED`). Set `JAVA_OPTS_EXTRA` to add flags, or replace `JAVA_OPTS` to change the defaults. Always run with a memory limit (`-m`), the percentage is of that limit.
+- **Ports**: `EXPOSE 8080 1100`, the API on `SERVER_PORT` and Actuator on `ACTUATOR_PORT`. Both are above 1023, so the non-root user can bind them on Kubernetes too.
+- **No `HEALTHCHECK` in the image**: health probing belongs to the infrastructure. Point the liveness probe at `http://<host>:{ACTUATOR_PORT}/actuator/health/liveness` and the readiness probe at `.../actuator/health/readiness`.
+- **OS patches**: the slim base has no package manager, so patches arrive with a rebuilt base image. The release workflow builds with `pull: true` and no layer cache to pick it up.
 
 ### Build & deploy GraalVM image
+
+A native executable: no JVM in the image, faster startup and a smaller memory footprint, at the cost of a 5 minute build. The build runs inside Docker from the sources, so give Docker at least 8 GB of memory.
+
+For building and running it locally, the smoke check and troubleshooting, see the [GraalVM native image guide](docs/native-image.md).
 
 Build Image
 ```shell
@@ -469,8 +360,15 @@ docker buildx build -f .docker/Dockerfile-GraalVM -t nantaaditya/cron-scheduler:
 
 Run Image
 ```shell
-docker run --env-file .deployment/.env.local --name cron-scheduler-gvm -p 1000:1000 nantaaditya/cron-scheduler:0.0.1-gvm
+docker run --env-file .deployment/.env.local --name cron-scheduler-gvm -p 8080:8080 -p 1100:1100 nantaaditya/cron-scheduler:0.0.1-gvm
 ```
+
+About the native image:
+- **Base**: built with GraalVM Community 25, runs on `alpaquita-linux-base:glibc` as the same non-root user, with the same ports and no `HEALTHCHECK`.
+- **Heap**: `NATIVE_OPTS` (default `-XX:MaximumHeapSizePercent=90 -XX:+ExitOnOutOfMemoryError`). A native image has its own option names: `-XX:MaxRAMPercentage` is rejected and the process exits before it starts.
+- **Reflection hints**: a native image only contains what it can see at build time. `configuration/NativeHints` registers the resources and the classes that are created by name (the Quartz classes named in `QUARTZ_THREAD_POOL_CLASS` and `QUARTZ_JOB_STORE_CLASS`, and the validators). It covers the **default** values only, so a different Quartz class needs its own hint. The Quartz job is taken from the Spring context (`QuartzConfiguration`) instead of being created and autowired by reflection, which does not work natively.
+- **Native profile** (`-Pnative`): opens JDK packages for the Spring AOT step and enables `-H:+SharedArenaSupport`, which Netty 4.2 needs on JDK 25 to free its buffers.
+- **Testing**: nothing in CI builds the native image yet, so run the container once after a dependency upgrade. A broken hint shows up only at runtime.
 
 ---
 

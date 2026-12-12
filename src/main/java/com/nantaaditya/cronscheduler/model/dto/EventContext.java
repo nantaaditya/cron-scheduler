@@ -1,11 +1,10 @@
 package com.nantaaditya.cronscheduler.model.dto;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.nantaaditya.cronscheduler.model.constant.JobDataMapKey;
 import com.nantaaditya.cronscheduler.util.IdGenerator;
 import java.util.Map;
-import lombok.SneakyThrows;
 import org.quartz.JobDataMap;
 import org.quartz.JobExecutionContext;
 
@@ -18,7 +17,6 @@ public record EventContext(
     String reqId
 ) {
 
-  @SneakyThrows
   public Map<String, Object> getClientRequest(ObjectMapper objectMapper) {
     return objectMapper.readValue(
         this.clientRequestString,

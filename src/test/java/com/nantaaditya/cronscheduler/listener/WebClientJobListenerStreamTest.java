@@ -12,7 +12,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.nantaaditya.cronscheduler.entity.JobHistory;
 import com.nantaaditya.cronscheduler.entity.JobHistoryDetail;
 import com.nantaaditya.cronscheduler.model.constant.JobDataMapKey;
@@ -104,7 +104,7 @@ class WebClientJobListenerStreamTest {
     JobExecutionContext context1 = createMockContext("job1", "trace1");
     JobExecutionContext context2 = createMockContext("job2", "trace2");
     
-    when(objectMapper.readValue(any(String.class), any(com.fasterxml.jackson.core.type.TypeReference.class)))
+    when(objectMapper.readValue(any(String.class), any(tools.jackson.core.type.TypeReference.class)))
         .thenReturn(Map.of("clientName", "test", "httpMethod", "GET", "baseUrl", "http://localhost"));
 
     // Mock createJobHistory to fail for the first event and succeed for the second
@@ -136,7 +136,7 @@ class WebClientJobListenerStreamTest {
     JobExecutionContext context1 = createMockContext("job1", "trace1");
     JobExecutionContext context2 = createMockContext("job2", "trace2");
 
-    when(objectMapper.readValue(any(String.class), any(com.fasterxml.jackson.core.type.TypeReference.class)))
+    when(objectMapper.readValue(any(String.class), any(tools.jackson.core.type.TypeReference.class)))
         .thenReturn(Map.of("clientName", "test", "httpMethod", "GET", "baseUrl", "http://localhost"));
 
     JobHistory jh1 = JobHistory.builder().id("h1").build();
@@ -190,7 +190,7 @@ class WebClientJobListenerStreamTest {
     JobExecutionContext context1 = createMockContext("job1", "trace1");
     JobExecutionContext context2 = createMockContext("job2", "trace2");
 
-    when(objectMapper.readValue(any(String.class), any(com.fasterxml.jackson.core.type.TypeReference.class)))
+    when(objectMapper.readValue(any(String.class), any(tools.jackson.core.type.TypeReference.class)))
         .thenReturn(Map.of("clientName", "test", "httpMethod", "GET", "baseUrl", "http://localhost"));
 
     JobHistory jh1 = JobHistory.builder().id("h1").build();
@@ -238,7 +238,7 @@ class WebClientJobListenerStreamTest {
     JobExecutionContext context1 = createMockContext("job1", "trace1");
     JobExecutionContext context2 = createMockContext("job2", "trace2");
 
-    when(objectMapper.readValue(any(String.class), any(com.fasterxml.jackson.core.type.TypeReference.class)))
+    when(objectMapper.readValue(any(String.class), any(tools.jackson.core.type.TypeReference.class)))
         .thenReturn(Map.of("clientName", "test", "httpMethod", "GET", "baseUrl", "http://localhost"));
 
     JobHistory jh1 = JobHistory.builder().id("h1").build();
@@ -279,7 +279,7 @@ class WebClientJobListenerStreamTest {
     JobExecutionContext context1 = createMockContext("job1", "trace1");
     JobExecutionContext context2 = createMockContext("job2", "trace2");
 
-    when(objectMapper.readValue(any(String.class), any(com.fasterxml.jackson.core.type.TypeReference.class)))
+    when(objectMapper.readValue(any(String.class), any(tools.jackson.core.type.TypeReference.class)))
         .thenReturn(Map.of("clientName", "test", "httpMethod", "GET", "baseUrl", "http://localhost"));
 
     JobHistory jh1 = JobHistory.builder().id("h1").jobExecutorId("job1").build();
