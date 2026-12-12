@@ -85,8 +85,9 @@ class WebClientJobListenerStreamTest {
     when(jobProperties.getWebClient()).thenReturn(webClientConfig);
     when(webClientConfig.getResponseTimeOut()).thenReturn(10);
     
-    ReflectionTestUtils.setField(webClientJobListener, "clientId", "test-client");
-    ReflectionTestUtils.setField(webClientJobListener, "webClient", webClient);
+    JobRequestCaller requestCaller = new JobRequestCaller(jobProperties, notificationCallback, null, "test-client");
+    ReflectionTestUtils.setField(requestCaller, "webClient", webClient);
+    ReflectionTestUtils.setField(webClientJobListener, "requestCaller", requestCaller);
     
     when(webClient.mutate()).thenReturn(webClientBuilder);
     when(webClientBuilder.baseUrl(anyString())).thenReturn(webClientBuilder);

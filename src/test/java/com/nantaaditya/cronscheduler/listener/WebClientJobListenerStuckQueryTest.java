@@ -34,7 +34,8 @@ class WebClientJobListenerStuckQueryTest {
     WebClientJobListener listener = new WebClientJobListener();
     ReflectionTestUtils.setField(listener, "webClientJobSink", sink);
     ReflectionTestUtils.setField(listener, "reactorEventBus", new ReactorEventBus());
-    ReflectionTestUtils.setField(listener, "jobProperties", jobProperties);
+    ReflectionTestUtils.setField(listener, "requestCaller",
+        new JobRequestCaller(jobProperties, new NoOpNotificationCallbackImpl(), null, "test-client"));
     ReflectionTestUtils.setField(listener, "jobHistoryRepository", repository);
     ReflectionTestUtils.setField(listener, "notificationCallback", new NoOpNotificationCallbackImpl());
     listener.webClientJob();

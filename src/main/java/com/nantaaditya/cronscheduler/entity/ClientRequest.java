@@ -136,6 +136,28 @@ public class ClientRequest extends BaseEntity {
         .build();
   }
 
+  public static ClientRequest fromJobData(Map<String, Object> data) {
+    ClientRequest request = ClientRequest.builder()
+        .clientName((String) data.get("clientName"))
+        .httpMethod((String) data.get("httpMethod"))
+        .baseUrl((String) data.get("baseUrl"))
+        .apiPath((String) data.get("apiPath"))
+        .timeoutInMillis(data.get("timeoutInMillis") instanceof Number timeout ? timeout.intValue() : 0)
+        .headers(JsonHelper.toJson(data.get("headers")))
+        .build();
+
+    if (data.get("pathParams") != null) {
+      request.setPathParams(JsonHelper.toJson(data.get("pathParams")));
+    }
+    if (data.get("queryParams") != null) {
+      request.setQueryParams(JsonHelper.toJson(data.get("queryParams")));
+    }
+    if (data.get("payload") != null) {
+      request.setPayload(JsonHelper.toJson(data.get("payload")));
+    }
+    return request;
+  }
+
   public static ClientRequest from(List<Map<String, Object>> rows) {
     return ClientRequest.builder()
         .id((String) rows.get(0).get("c_id"))

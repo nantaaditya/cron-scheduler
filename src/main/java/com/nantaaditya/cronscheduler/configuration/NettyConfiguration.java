@@ -1,6 +1,6 @@
 package com.nantaaditya.cronscheduler.configuration;
 
-import com.nantaaditya.cronscheduler.listener.WebClientJobListener;
+import com.nantaaditya.cronscheduler.listener.JobRequestCaller;
 import com.nantaaditya.cronscheduler.util.IdGenerator;
 import com.nantaaditya.cronscheduler.util.TracerHelper;
 import io.micrometer.tracing.internal.EncodingUtils;
@@ -38,15 +38,15 @@ public class NettyConfiguration implements WebServerFactoryCustomizer<NettyReact
   private String composeCorrelationId(HttpRequest request) {
     String correlationId = Optional.ofNullable(request)
         .map(HttpRequest::getHeaders)
-        .map(httpHeaders -> httpHeaders.getFirst(WebClientJobListener.TRACE_ID_HEADER))
+        .map(httpHeaders -> httpHeaders.getFirst(JobRequestCaller.TRACE_ID_HEADER))
         .orElseGet(() -> EncodingUtils.fromLong(IdGenerator.createLongId()));
     tracerHelper.setBaggage("reqId", correlationId);
 
     Optional.ofNullable(request)
         .map(HttpMessage::getHeaders)
         .ifPresent(httpHeaders -> {
-          tracerHelper.setBaggage("traceId", httpHeaders.getFirst(WebClientJobListener.TRACE_ID_HEADER));
-          tracerHelper.setBaggage("spanId", httpHeaders.getFirst(WebClientJobListener.SPAN_ID_HEADER));
+          tracerHelper.setBaggage("traceId", httpHeaders.getFirst(JobRequestCaller.TRACE_ID_HEADER));
+          tracerHelper.setBaggage("spanId", httpHeaders.getFirst(JobRequestCaller.SPAN_ID_HEADER));
         });
     return correlationId;
   }
