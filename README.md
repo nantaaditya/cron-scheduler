@@ -95,7 +95,7 @@ sequenceDiagram
         L->>DB: save job_history (FAILED) + detail
         L->>N: notifyFailed
     end
-    Note over L,DB: if a database write fails or times out, this run is<br/>logged and dropped; the queue and later runs continue
+    Note over L,DB: if a database write fails or times out, this run is logged and dropped<br/>and the queue and later runs continue
 ```
 
 ### Key design decisions
@@ -391,7 +391,10 @@ All values are injectable via environment variables. Defaults are shown; every v
 
 | Variable | Default | Description |
 |---|---|---|
-| `SERVER_PORT` | `1000` | HTTP port the application listens on |
+| `SERVER_PORT` | `8080` | HTTP port of the REST API and Swagger UI |
+| `ACTUATOR_PORT` | `1100` | Separate port for Actuator (`/actuator/**`: health, Prometheus, Quartz, ...). Keep it unpublished or firewalled, it is for the infrastructure and not for API clients |
+| `ACTUATOR_EXPOSURE_INCLUDE` | `*` | Actuator endpoints to expose. `*` also exposes `env`, `configprops` and `loggers`, so restrict it in production, e.g. `health,prometheus` |
+| `ACTUATOR_SAMPLING` | `1.0` | Share of requests that are traced (`1.0` = all) |
 
 ### Database (R2DBC)
 
@@ -459,14 +462,31 @@ docker run --name cron-scheduler-db -e POSTGRES_DB=cron_db \
 ```
 
 Once running:
-- Swagger UI: `http://localhost:{SERVER_PORT}/swagger-ui.html`
-- Actuator: `http://localhost:{SERVER_PORT}/actuator`
+- Swagger UI: `http://localhost:{SERVER_PORT}/swagger-ui.html` (default `8080`)
+- Actuator: `http://localhost:{ACTUATOR_PORT}/actuator` (default `1100`, not served on the API port)
+
+### Runtime ports
+
+The API and Actuator listen on separate ports, so the API port can be published to clients while Actuator stays reachable only by the infrastructure.
+
+```mermaid
+flowchart LR
+    Clients["API clients"] -->|"SERVER_PORT 8080<br/>REST API, Swagger UI"| App
+    Infra["Kubernetes probes, Prometheus"] -->|"ACTUATOR_PORT 1100<br/>/actuator/health/liveness, /readiness, /prometheus"| App
+    subgraph Container["cron-scheduler container (non-root, uid 10001)"]
+        App["Spring Boot, two Netty servers"]
+        Quartz["Quartz scheduler"]
+        App --- Quartz
+    end
+    App -->|"R2DBC"| DB[("PostgreSQL")]
+    Quartz -->|"scheduled HTTP call"| Target["Client endpoints"]
+```
 
 ### Build & deploy image
 
 Build Jar
 ```shell
-mvn install -DskipTests
+./mvnw -B -ntp package -DskipTests
 ```
 
 Build Image
@@ -476,10 +496,23 @@ docker build -f .docker/Dockerfile -t nantaaditya/cron-scheduler:0.0.1 .
 
 Run Image
 ```shell
-docker run --env-file .deployment/.env.local --name cron-scheduler -p 1000:1000 -m512m nantaaditya/cron-scheduler:0.0.1
+docker run --env-file .deployment/.env.local --name cron-scheduler -p 8080:8080 -p 1100:1100 -m512m nantaaditya/cron-scheduler:0.0.1
 ```
 
+About the image:
+- **Base**: BellSoft Liberica JRE 25 on Alpaquita (`jre-25-slim-musl`), `amd64` and `arm64`. The build fails when the JDK is older than 25.0.5.1 (CVE-2026-114938, "Java4Shell").
+- **Non-root**: runs as uid `10001`. The code is read-only for that user, only `/app/logs` is writable.
+- **Layered jar**: dependencies and application code are separate layers, so a release that changes only the code pushes a few hundred KB.
+- **Heap**: a share of the container limit, not a fixed size. `JAVA_OPTS` holds the defaults (`-XX:MaxRAMPercentage=90 -XX:+ExitOnOutOfMemoryError -XX:-UsePerfData --enable-native-access=ALL-UNNAMED`). Set `JAVA_OPTS_EXTRA` to add flags, or replace `JAVA_OPTS` to change the defaults. Always run with a memory limit (`-m`), the percentage is of that limit.
+- **Ports**: `EXPOSE 8080 1100`, the API on `SERVER_PORT` and Actuator on `ACTUATOR_PORT`. Both are above 1023, so the non-root user can bind them on Kubernetes too.
+- **No `HEALTHCHECK` in the image**: health probing belongs to the infrastructure. Point the liveness probe at `http://<host>:{ACTUATOR_PORT}/actuator/health/liveness` and the readiness probe at `.../actuator/health/readiness`.
+- **OS patches**: the slim base has no package manager, so patches arrive with a rebuilt base image. The release workflow builds with `pull: true` and no layer cache to pick it up.
+
 ### Build & deploy GraalVM image
+
+A native executable: no JVM in the image, faster startup and a smaller memory footprint, at the cost of a 5 minute build. The build runs inside Docker from the sources, so give Docker at least 8 GB of memory.
+
+For building and running it locally, the smoke check and troubleshooting, see the [GraalVM native image guide](docs/native-image.md).
 
 Build Image
 ```shell
@@ -488,8 +521,15 @@ docker buildx build -f .docker/Dockerfile-GraalVM -t nantaaditya/cron-scheduler:
 
 Run Image
 ```shell
-docker run --env-file .deployment/.env.local --name cron-scheduler-gvm -p 1000:1000 nantaaditya/cron-scheduler:0.0.1-gvm
+docker run --env-file .deployment/.env.local --name cron-scheduler-gvm -p 8080:8080 -p 1100:1100 nantaaditya/cron-scheduler:0.0.1-gvm
 ```
+
+About the native image:
+- **Base**: built with GraalVM Community 25, runs on `alpaquita-linux-base:glibc` as the same non-root user, with the same ports and no `HEALTHCHECK`.
+- **Heap**: `NATIVE_OPTS` (default `-XX:MaximumHeapSizePercent=90 -XX:+ExitOnOutOfMemoryError`). A native image has its own option names: `-XX:MaxRAMPercentage` is rejected and the process exits before it starts.
+- **Reflection hints**: a native image only contains what it can see at build time. `configuration/NativeHints` registers the resources and the classes that are created by name (the Quartz classes named in `QUARTZ_THREAD_POOL_CLASS` and `QUARTZ_JOB_STORE_CLASS`, and the validators). It covers the **default** values only, so a different Quartz class needs its own hint. The Quartz job is taken from the Spring context (`QuartzConfiguration`) instead of being created and autowired by reflection, which does not work natively.
+- **Native profile** (`-Pnative`): opens JDK packages for the Spring AOT step and enables `-H:+SharedArenaSupport`, which Netty 4.2 needs on JDK 25 to free its buffers.
+- **Testing**: nothing in CI builds the native image yet, so run the container once after a dependency upgrade. A broken hint shows up only at runtime.
 
 ---
 
