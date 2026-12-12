@@ -46,6 +46,10 @@ public class JobHistory extends BaseEntity {
         .build();
   }
 
+  public void markFailed() {
+    setStatus(JobStatus.FAILED.name());
+  }
+
   public static List<JobHistory> from(List<Map<String, Object>> rows) {
     return rows.stream()
         .map(JobHistory::from)

@@ -26,26 +26,21 @@ public class CustomClientRequestRepository {
       """;
 
   public Mono<ClientRequest> findClientRequestAndJobExecutorsByName(String clientName) {
-    return dbClient.sql(String.format("%s WHERE c.client_name = :client_name", FIND_CLIENT_REQUEST_AND_JOB_DETAILS_SQL))
-        .bind("client_name", clientName)
-        .fetch()
-        .all()
-        .collectList()
-        .map(ClientRequest::from);
+    return findBy("c.client_name = :value", clientName);
   }
 
   public Mono<ClientRequest> findClientRequestAndJobExecutorsById(String clientId) {
-    return dbClient.sql(String.format("%s WHERE c.id = :id", FIND_CLIENT_REQUEST_AND_JOB_DETAILS_SQL))
-        .bind("id", clientId)
-        .fetch()
-        .all()
-        .collectList()
-        .map(ClientRequest::from);
+    return findBy("c.id = :value", clientId);
   }
 
   public Mono<ClientRequest> findClientRequestAndJobDetailsByExecutorId(String jobExecutorId) {
-    return dbClient.sql(String.format("%s WHERE e.id = :id", FIND_CLIENT_REQUEST_AND_JOB_DETAILS_SQL))
-        .bind("id", jobExecutorId)
+    return findBy("e.id = :value", jobExecutorId);
+  }
+
+  /** {@code condition} must be a constant; only {@code value} may carry caller input. */
+  private Mono<ClientRequest> findBy(String condition, String value) {
+    return dbClient.sql(String.format("%s WHERE %s", FIND_CLIENT_REQUEST_AND_JOB_DETAILS_SQL, condition))
+        .bind("value", value)
         .fetch()
         .all()
         .collectList()

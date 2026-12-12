@@ -82,4 +82,38 @@ class TracerHelperTest {
 
     assertDoesNotThrow(() -> tracerHelper.setBaggage("key", "value"));
   }
+
+  @Test
+  void setBaggage_doesNotCloseTheScopeOfAnotherThread() throws Exception {
+    Baggage baggage = mock(Baggage.class);
+    BaggageInScope otherThreadScope = mock(BaggageInScope.class);
+    BaggageInScope ownScope = mock(BaggageInScope.class);
+    when(baggageManager.getBaggage("key")).thenReturn(baggage);
+    when(baggage.makeCurrent("other")).thenReturn(otherThreadScope);
+    when(baggage.makeCurrent("own")).thenReturn(ownScope);
+
+    Thread otherThread = new Thread(() -> tracerHelper.setBaggage("key", "other"));
+    otherThread.start();
+    otherThread.join();
+
+    tracerHelper.setBaggage("key", "own");
+
+    verify(otherThreadScope, times(0)).close();
+  }
+
+  @Test
+  void setBaggage_closesThePreviousScopeOfTheSameThread() {
+    Baggage baggage = mock(Baggage.class);
+    BaggageInScope first = mock(BaggageInScope.class);
+    BaggageInScope second = mock(BaggageInScope.class);
+    when(baggageManager.getBaggage("key")).thenReturn(baggage);
+    when(baggage.makeCurrent("first")).thenReturn(first);
+    when(baggage.makeCurrent("second")).thenReturn(second);
+
+    tracerHelper.setBaggage("key", "first");
+    tracerHelper.setBaggage("key", "second");
+
+    verify(first).close();
+    verify(second, times(0)).close();
+  }
 }

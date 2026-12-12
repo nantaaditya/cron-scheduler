@@ -1,19 +1,17 @@
 package com.nantaaditya.cronscheduler.service;
 
+import static com.nantaaditya.cronscheduler.util.ParameterGuard.require;
+
 import com.nantaaditya.cronscheduler.entity.ClientRequest;
 import com.nantaaditya.cronscheduler.entity.JobExecutor;
-import com.nantaaditya.cronscheduler.model.constant.InvalidParameterException;
 import com.nantaaditya.cronscheduler.model.request.CreateClientRequestDTO;
 import com.nantaaditya.cronscheduler.model.request.UpdateClientRequestDTO;
 import com.nantaaditya.cronscheduler.model.response.ClientResponseDTO;
 import com.nantaaditya.cronscheduler.repository.ClientRequestRepository;
 import com.nantaaditya.cronscheduler.repository.CustomClientRequestRepository;
 import com.nantaaditya.cronscheduler.repository.JobExecutorRepository;
-import com.nantaaditya.cronscheduler.util.CopyUtil;
 import com.nantaaditya.cronscheduler.util.QuartzUtil;
 import java.util.List;
-import java.util.Map;
-import java.util.function.BiFunction;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -38,32 +36,17 @@ public class ClientRequestServiceImpl implements ClientRequestService {
   private static final String CLIENT_ID = "clientId";
   private static final String ALREADY_EXISTS = "AlreadyExists";
   private static final String NOT_EXISTS = "NotExists";
-  private static final String INVALID_PARAMETER = "invalid parameter";
   
   @Override
   public Mono<ClientResponseDTO> create(CreateClientRequestDTO request) {
-    return clientRequestRepository.existsByClientName(request.getClientName())
-        .handle((exists, sink) -> {
-          if (exists.booleanValue()) {
-            sink.error(new InvalidParameterException(Map.of("clientName", List.of(ALREADY_EXISTS)), INVALID_PARAMETER));
-          } else {
-            sink.next(request);
-          }
-        })
+    return require(clientRequestRepository.existsByClientName(request.getClientName()).map(exists -> !exists), "clientName", ALREADY_EXISTS)
         .flatMap(r -> clientRequestRepository.save(ClientRequest.create(request)))
         .map(ClientResponseDTO::of);
   }
 
   @Override
   public Mono<ClientResponseDTO> update(UpdateClientRequestDTO request) {
-    return clientRequestRepository.existsByClientName(request.getClientName())
-        .handle((exists, sink) -> {
-          if (!exists.booleanValue()) {
-            sink.error(new InvalidParameterException(Map.of("clientName", List.of(NOT_EXISTS)), INVALID_PARAMETER));
-          } else {
-            sink.next(request);
-          }
-        })
+    return require(clientRequestRepository.existsByClientName(request.getClientName()), "clientName", NOT_EXISTS)
         .flatMap(r -> customClientRequestRepository.findClientRequestAndJobExecutorsByName(request.getClientName()))
         .flatMap(clientRequest -> updateClientAndJobExecutor(clientRequest, request)
             .doOnSuccess(tuple -> {
@@ -93,62 +76,40 @@ public class ClientRequestServiceImpl implements ClientRequestService {
 
   @Override
   public Mono<List<ClientResponseDTO>> findAll(int page, int size) {
-    PageRequest pageRequest = PageRequest.of(page, size);
-    pageRequest.withSort(Sort.by(Direction.ASC, "created_date", "created_time"));
+    PageRequest pageRequest = PageRequest.of(page, size,
+        Sort.by(Direction.ASC, "createdDate", "createdTime"));
     return clientRequestRepository.findBy(pageRequest)
         .collectList()
-        .map(clientRequests -> CopyUtil.copy(clientRequests, ClientResponseDTO::new, composeResponse()))
+        .map(clientRequests -> clientRequests.stream()
+            .map(ClientResponseDTO::of)
+            .toList())
         .switchIfEmpty(Mono.just(List.of()));
-  }
-
-  private BiFunction<ClientRequest, ClientResponseDTO, ClientResponseDTO> composeResponse() {
-    return (ClientRequest clientRequest, ClientResponseDTO response) -> {
-      response.setPathParams(clientRequest.getPathParams());
-      response.setQueryParams(clientRequest.getQueryParams());
-      response.setHeaders(clientRequest.getHeaders());
-      response.setPayload(clientRequest.getPayloadString());
-      response.setTimeoutInMillis(clientRequest.getTimeoutInMillis());
-      return response;
-    };
   }
 
   @Override
   public Mono<ClientResponseDTO> find(String clientId) {
-    return clientRequestRepository.existsById(clientId)
-        .handle((exists, sink) -> {
-          if (!exists.booleanValue()) {
-            sink.error(new InvalidParameterException(Map.of(CLIENT_ID, List.of(NOT_EXISTS)), INVALID_PARAMETER));
-          } else {
-            sink.next(clientId);
-          }
-        })
+    return require(clientRequestRepository.existsById(clientId), CLIENT_ID, NOT_EXISTS)
         .flatMap(r -> clientRequestRepository.findById(clientId))
         .map(ClientResponseDTO::of);
   }
 
   @Override
   public Mono<Boolean> delete(String clientId) {
-    return clientRequestRepository.existsById(clientId)
-        .handle((exists, sink) -> {
-          if (!exists.booleanValue()) {
-            sink.error(new InvalidParameterException(Map.of(CLIENT_ID, List.of(NOT_EXISTS)), INVALID_PARAMETER));
-          } else {
-            sink.next(clientId);
-          }
-        })
+    return require(clientRequestRepository.existsById(clientId), CLIENT_ID, NOT_EXISTS)
         .flatMap(r -> customClientRequestRepository.findClientRequestAndJobExecutorsById(clientId))
-        .doOnNext(this::deleteJobExecutorAndJobDetail)
-        .map(result -> Boolean.TRUE);
+        .flatMap(this::deleteJobExecutorAndJobDetail);
   }
 
-  private void deleteJobExecutorAndJobDetail(ClientRequest clientRequest) {
-    Mono.zip(
-        clientRequestRepository.deleteById(clientRequest.getId()),
-        jobExecutorRepository.deleteByIdIn(getJobExecutorIds(clientRequest.getJobExecutors()))
-    )
+  private Mono<Boolean> deleteJobExecutorAndJobDetail(ClientRequest clientRequest) {
+    List<String> jobExecutorIds = getJobExecutorIds(clientRequest.getJobExecutors());
+
+    return jobExecutorRepository.deleteByIdIn(jobExecutorIds)
+        .then(clientRequestRepository.deleteById(clientRequest.getId()))
         .as(transactionalOperator::transactional)
-        .doOnSuccess(tuples -> quartzUtil.removeJobs(getJobExecutorIds(clientRequest.getJobExecutors())))
-        .subscribe();
+        .then(Mono.fromSupplier(() -> {
+          quartzUtil.removeJobs(jobExecutorIds);
+          return Boolean.TRUE;
+        }));
   }
 
   private List<String> getJobExecutorIds(List<JobExecutor> jobExecutors) {

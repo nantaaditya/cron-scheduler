@@ -77,6 +77,8 @@ public class JobHistoryServiceImpl implements JobHistoryService {
 
   @SneakyThrows
   private Object toResult(Json resultDetail) {
+    if (resultDetail == null) return null;
+
     Map<String, Object> resultMap = JsonHelper.fromJson(resultDetail.asString(), Map.class);
     return resultMap.get("clientResponse");
   }

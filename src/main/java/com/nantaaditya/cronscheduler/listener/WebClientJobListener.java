@@ -1,5 +1,6 @@
 package com.nantaaditya.cronscheduler.listener;
 
+import com.nantaaditya.cronscheduler.util.KeyedSerialQueue;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nantaaditya.cronscheduler.entity.ClientRequest;
 import com.nantaaditya.cronscheduler.entity.JobHistory;
@@ -8,24 +9,15 @@ import com.nantaaditya.cronscheduler.model.constant.JobStatus;
 import com.nantaaditya.cronscheduler.model.dto.EventContext;
 import com.nantaaditya.cronscheduler.model.dto.JobResponse;
 import com.nantaaditya.cronscheduler.model.dto.NotificationCallbackDTO;
-import com.nantaaditya.cronscheduler.properties.JobProperties;
 import com.nantaaditya.cronscheduler.repository.JobHistoryDetailRepository;
 import com.nantaaditya.cronscheduler.repository.JobHistoryRepository;
 import com.nantaaditya.cronscheduler.service.NotificationCallback;
-import com.nantaaditya.cronscheduler.util.IdGenerator;
 import com.nantaaditya.cronscheduler.util.JsonHelper;
 import com.nantaaditya.cronscheduler.util.ReactorEventBus;
 import com.nantaaditya.cronscheduler.util.ReactorJobExecutor;
 import com.nantaaditya.cronscheduler.util.ReactorLogContext;
-import io.netty.handler.logging.LogLevel;
-import io.netty.handler.timeout.ReadTimeoutHandler;
-import io.netty.handler.timeout.WriteTimeoutHandler;
 import java.time.Duration;
-import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
-import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
@@ -34,20 +26,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpMethod;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
-import org.springframework.util.StringUtils;
 import org.springframework.web.reactive.function.client.WebClient;
-import org.zalando.logbook.Logbook;
-import org.zalando.logbook.netty.LogbookClientHandler;
 import reactor.core.Disposable;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
-import reactor.netty.http.client.HttpClient;
-import reactor.netty.transport.logging.AdvancedByteBufFormat;
 import reactor.util.function.Tuple2;
 import reactor.util.function.Tuples;
 
@@ -62,7 +46,7 @@ public class WebClientJobListener {
   private ReactorEventBus reactorEventBus;
 
   @Autowired
-  private JobProperties jobProperties;
+  private JobRequestCaller requestCaller;
 
   @Autowired
   private JobHistoryRepository jobHistoryRepository;
@@ -76,40 +60,32 @@ public class WebClientJobListener {
   @Autowired
   private NotificationCallback notificationCallback;
 
-  @Autowired
-  private Logbook logbook;
+  @Value("${job.configuration.database-time-out:10s}")
+  private Duration databaseTimeout = Duration.ofSeconds(10);
 
-  @Value("${spring.application.name:cron-scheduler}")
-  private String clientId;
+  private final KeyedSerialQueue executorQueue = new KeyedSerialQueue();
 
-  private WebClient webClient; //NOSONAR
-
-  public static final String TRACE_ID_HEADER = "X-B3-TraceId";
-  public static final String PARENT_TRACE_ID_HEADER = "X-B3-ParentSpanId";
-  public static final String SPAN_ID_HEADER = "X-B3-SpanId";
-  public static final String SAMPLED_HEADER = "X-B3-Sampled";
-  public static final String CLIENT_ID = "x-client-id";
-  public static final String REQUEST_ID = "x-request-id";
-  public static final String REQUEST_TIME = "x-request-time";
-  public static final String DEFAULT_CLIENT_ERROR = "client error";
   public static final String EXECUTOR_TIMEOUT_ERROR = "executor timeout";
-  public static final String NO_RESPONSE = "client no response";
-  public static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX");
 
   @EventListener(ApplicationReadyEvent.class)
   public Disposable webClientJob() {
-    JobProperties.WebClient configuration = jobProperties.getWebClient();
 
     return reactorEventBus.consume(webClientJobSink, Schedulers.boundedElastic())
         .map(EventContext::from)
-        .flatMap(eventContext -> processJob(eventContext, configuration))
+        // queued runs only wait, so concurrency is not capped: at most one call per executor is active
+        .flatMap(eventContext -> executorQueue
+            .enqueue(String.valueOf(eventContext.jobExecutorId()), processJob(eventContext))
+            .onErrorResume(error -> {
+              log.error("#WebClientJob - job {} failed", eventContext.jobExecutorId(), error);
+              return Mono.empty();
+            }), Integer.MAX_VALUE)
         .subscribe(
             success -> log.info("#WebClientJob - success"),
             error -> log.error("#WebClientJob - error, {}", error)
         );
   }
 
-  private Mono<JobHistoryDetail> processJob(EventContext eventContext, JobProperties.WebClient configuration) {
+  private Mono<JobHistoryDetail> processJob(EventContext eventContext) {
     return createJobHistory(eventContext)
         .flatMap(tuples -> ReactorJobExecutor.execute(
             this::execute,
@@ -122,12 +98,15 @@ public class WebClientJobListener {
                   String.format("execute job %s error %s", tuples.getT2().jobExecutorId(), error.getMessage())
               );
 
+              tuples.getT1().markFailed();
+
               return ReactorLogContext.syncMdc(() ->
                       log.error("#WebClientJob - executor error, {}", error))
                   .then(notificationCallback.notifyFailed(notificationMessage))
-                  .then(Mono.just(new JobResponse(tuples.getT1(), tuples.getT2(), getClientRequest(tuples.getT2()), EXECUTOR_TIMEOUT_ERROR)));
+                  .then(Mono.just(new JobResponse(tuples.getT1(), tuples.getT2(), getClientRequest(tuples.getT2()),
+                      EXECUTOR_TIMEOUT_ERROR)));
             },
-            Duration.ofSeconds(configuration.getResponseTimeOut())
+            requestCaller.responseTimeout(getClientRequest(tuples.getT2()).getTimeoutInMillis())
         ))
         .flatMap(this::handleResponse)
         .contextWrite(context -> ReactorLogContext.withJobContext(context, eventContext));
@@ -136,6 +115,7 @@ public class WebClientJobListener {
   private Mono<Tuple2<JobHistory, EventContext>> createJobHistory(EventContext eventContext) {
     return ReactorLogContext.syncMdc(Mono.defer(() ->
             jobHistoryRepository.save(JobHistory.create(eventContext.jobExecutorId(), eventContext.cronTrigger()))
+                .timeout(databaseTimeout)
                 .map(jobHistory -> Tuples.of(jobHistory, eventContext))))
         .doOnNext(tuples -> log.info("#JOB - starting {}", eventContext.jobExecutorId()))
         .onErrorResume(error -> handleError(
@@ -152,105 +132,24 @@ public class WebClientJobListener {
     EventContext eventContext = tuples.getT2();
     ClientRequest clientRequest = getClientRequest(eventContext);
 
-    return Mono.fromSupplier(() -> Tuples.of(jobHistory, createWebClient(clientRequest, eventContext)))
+    return Mono.fromSupplier(() -> Tuples.of(jobHistory, requestCaller.prepare(clientRequest, eventContext)))
         .flatMap(this::updateJobHistory)
         .flatMap(tuple -> ReactorLogContext.syncMdc(() ->
                 log.info("#JOB - running {}", eventContext.jobExecutorId()))
             .thenReturn(tuple))
-        .map(tuple -> composeRequest(tuple, clientRequest))
-        .flatMap(tuple -> call(tuple, eventContext, clientRequest))
+        .flatMap(tuple -> requestCaller.call(tuple, eventContext, clientRequest))
         .map(tuple -> new JobResponse(tuple.getT1(), eventContext, clientRequest, tuple.getT2()));
   }
 
-  private WebClient createWebClient(ClientRequest clientRequest, EventContext eventContext) {
-
-    if (webClient == null) {
-      initializeWebClientBuilder();
-    }
-
-    return webClient.mutate()
-        .baseUrl(clientRequest.getBaseUrl())
-        .defaultHeaders(headers -> composeHttpHeaders(headers, clientRequest.getHeaders(), eventContext))
-        .build();
-  }
-
-  private void initializeWebClientBuilder() {
-    JobProperties.WebClient configuration = jobProperties.getWebClient();
-
-    HttpClient httpClient = HttpClient.create()
-        .wiretap("reactor.netty.http.client.HttpClient", LogLevel.DEBUG, AdvancedByteBufFormat.TEXTUAL)
-        .responseTimeout(Duration.ofSeconds(configuration.getResponseTimeOut()))
-        .doOnConnected(conn -> conn
-            .addHandlerLast(new ReadTimeoutHandler(configuration.getReadTimeOut(), TimeUnit.SECONDS))
-            .addHandlerLast(new WriteTimeoutHandler(configuration.getWriteTimeOut(), TimeUnit.SECONDS))
-            .addHandlerLast(new LogbookClientHandler(logbook))
-        );
-
-    webClient = WebClient.builder()
-        .clientConnector(new ReactorClientHttpConnector(httpClient))
-        .build();
-  }
-
-  private Mono<Tuple2<JobHistory, WebClient>> updateJobHistory(Tuple2<JobHistory, WebClient> tuples) {
+  private Mono<Tuple2<JobHistory, WebClient.RequestBodySpec>> updateJobHistory(
+      Tuple2<JobHistory, WebClient.RequestBodySpec> tuples) {
     JobHistory jobHistory = tuples.getT1();
     jobHistory.setStatus(JobStatus.RUNNING.name());
 
     return ReactorLogContext.syncMdc(Mono.defer(() ->
         jobHistoryRepository.save(jobHistory)
+            .timeout(databaseTimeout)
             .map(jh -> Tuples.of(jh, tuples.getT2()))));
-  }
-
-  private Tuple2<JobHistory, WebClient.RequestBodySpec> composeRequest(Tuple2<JobHistory, WebClient> tuples, ClientRequest clientRequest) {
-    WebClient.RequestBodySpec requestBodySpec = tuples.getT2().method(HttpMethod.valueOf(clientRequest.getHttpMethod()))
-        .uri(uriBuilder -> {
-          if (StringUtils.hasLength(clientRequest.getApiPath())) {
-            uriBuilder = uriBuilder.path(clientRequest.getFullApiPath());
-          }
-
-          if (clientRequest.getQueryParams() != null) {
-            uriBuilder = uriBuilder.queryParams(clientRequest.getQueryParamMultiMap());
-          }
-
-          return uriBuilder.build();
-        });
-
-    if (StringUtils.hasLength(clientRequest.getPayloadString())) {
-      requestBodySpec.bodyValue(clientRequest.getPayloadString());
-    }
-
-    return Tuples.of(tuples.getT1(), requestBodySpec);
-  }
-
-  private Mono<Tuple2<JobHistory, String>> call(Tuple2<JobHistory, WebClient.RequestBodySpec> tuples,
-      EventContext eventContext, ClientRequest clientRequest) {
-
-    String jobExecutorId = eventContext.jobExecutorId();
-    String cronTrigger = eventContext.cronTrigger();
-
-    return tuples.getT2()
-        .exchangeToMono(response -> {
-          if (response.statusCode().is2xxSuccessful()) {
-            return response
-              .bodyToMono(String.class)
-              .defaultIfEmpty(NO_RESPONSE)
-              .flatMap(responseBody -> notificationCallback.notifySuccess(
-                  new NotificationCallbackDTO(jobExecutorId, cronTrigger, clientRequest, responseBody)
-                )
-                .map(notificationResponse -> Tuples.of(tuples.getT1(), responseBody))
-              );
-          } else {
-            return response
-              .bodyToMono(String.class)
-              .defaultIfEmpty(NO_RESPONSE)
-              .flatMap(responseBody -> notificationCallback.notifyFailed(
-                    new NotificationCallbackDTO(jobExecutorId, cronTrigger, clientRequest, responseBody)
-                  )
-                  .map(notificationResponse -> Tuples.of(tuples.getT1(), responseBody))
-              );
-          }
-        })
-        .onErrorReturn(Tuples.of(tuples.getT1(), DEFAULT_CLIENT_ERROR))
-        .doOnNext(tuple -> log.info("#JOB - result: {}", tuple.getT2()));
   }
 
   private Mono<JobHistoryDetail> handleResponse(JobResponse response) {
@@ -261,8 +160,12 @@ public class WebClientJobListener {
     String jobExecutorId = eventContext.jobExecutorId();
 
     return ReactorLogContext.syncMdc(Mono.defer(() -> Mono.just(jobHistory)
-            .doOnNext(jh -> jh.setStatus(JobStatus.FINISH.name()))
-            .flatMap(jobHistoryRepository::save)
+            .doOnNext(jh -> {
+              if (!JobStatus.FAILED.name().equals(jh.getStatus())) {
+                jh.setStatus(JobStatus.FINISH.name());
+              }
+            })
+            .flatMap(jh -> jobHistoryRepository.save(jh).timeout(databaseTimeout))
             .flatMap(jh -> {
               JobHistoryDetail jobHistoryDetail = JobHistoryDetail.create(
                   jh.getId(),
@@ -270,7 +173,7 @@ public class WebClientJobListener {
                   jobExecutorId,
                   JsonHelper.toJson(Map.of("clientResponse", responseBody))
               );
-              return jobHistoryDetailRepository.save(jobHistoryDetail);
+              return jobHistoryDetailRepository.save(jobHistoryDetail).timeout(databaseTimeout);
             })))
         .onErrorResume(error -> handleError(
             String.format("failed save job history detail %s error %s", jobExecutorId, error),
@@ -280,42 +183,9 @@ public class WebClientJobListener {
         ));
   }
 
-  private void composeHttpHeaders(HttpHeaders httpHeaders, Map<String, List<String>> headers, EventContext eventContext) {
-    httpHeaders.putAll(headers);
-    httpHeaders.put(TRACE_ID_HEADER, List.of(eventContext.traceId()));
-    httpHeaders.put(PARENT_TRACE_ID_HEADER, List.of(eventContext.traceId()));
-    httpHeaders.put(SPAN_ID_HEADER, List.of(eventContext.spanId()));
-    httpHeaders.put(SAMPLED_HEADER, List.of("1"));
-    httpHeaders.put(CLIENT_ID, List.of(clientId));
-    httpHeaders.put(REQUEST_ID, List.of(IdGenerator.createId()));
-    httpHeaders.put(REQUEST_TIME, List.of(ZonedDateTime.now().format(DATE_TIME_FORMATTER)));
-  }
-
   @SneakyThrows
   private ClientRequest getClientRequest(EventContext eventContext) {
-    Map<String, Object> map = eventContext.getClientRequest(objectMapper);
-
-    ClientRequest request = ClientRequest.builder()
-        .clientName((String) map.get("clientName"))
-        .httpMethod((String) map.get("httpMethod"))
-        .baseUrl((String) map.get("baseUrl"))
-        .apiPath((String) map.get("apiPath"))
-        .headers(JsonHelper.toJson(map.get("headers")))
-        .build();
-
-    if (map.get("pathParams") != null) {
-      request.setPathParams(JsonHelper.toJson(map.get("pathParams")));
-    }
-
-    if (map.get("queryParams") != null) {
-      request.setQueryParams(JsonHelper.toJson(map.get("queryParams")));
-    }
-
-    if (map.get("payload") != null) {
-      request.setPayload(JsonHelper.toJson(map.get("payload")));
-    }
-
-    return request;
+    return ClientRequest.fromJobData(eventContext.getClientRequest(objectMapper));
   }
 
   private <T> Mono<T> handleError(String logMessage,

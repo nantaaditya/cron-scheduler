@@ -86,13 +86,14 @@ public class ClientRequest extends BaseEntity {
   }
 
   public String getFullApiPath() {
-    if (getPathParams() == null) return apiPath;
+    Map<String, String> params = getPathParams();
+    if (params == null) return apiPath;
 
-    getPathParams().entrySet()
-        .stream()
-        .forEach(path -> apiPath.replace("{"+path.getKey()+"}", path.getValue()));
-
-    return apiPath;
+    String fullApiPath = apiPath;
+    for (Map.Entry<String, String> param : params.entrySet()) {
+      fullApiPath = fullApiPath.replace("{" + param.getKey() + "}", param.getValue());
+    }
+    return fullApiPath;
   }
 
   public JobExecutor getJobExecutor(String jobExecutorId) {
@@ -133,6 +134,28 @@ public class ClientRequest extends BaseEntity {
         .payload(JsonHelper.toJson(request.getPayload()))
         .timeoutInMillis(request.getTimeoutInMillis())
         .build();
+  }
+
+  public static ClientRequest fromJobData(Map<String, Object> data) {
+    ClientRequest request = ClientRequest.builder()
+        .clientName((String) data.get("clientName"))
+        .httpMethod((String) data.get("httpMethod"))
+        .baseUrl((String) data.get("baseUrl"))
+        .apiPath((String) data.get("apiPath"))
+        .timeoutInMillis(data.get("timeoutInMillis") instanceof Number timeout ? timeout.intValue() : 0)
+        .headers(JsonHelper.toJson(data.get("headers")))
+        .build();
+
+    if (data.get("pathParams") != null) {
+      request.setPathParams(JsonHelper.toJson(data.get("pathParams")));
+    }
+    if (data.get("queryParams") != null) {
+      request.setQueryParams(JsonHelper.toJson(data.get("queryParams")));
+    }
+    if (data.get("payload") != null) {
+      request.setPayload(JsonHelper.toJson(data.get("payload")));
+    }
+    return request;
   }
 
   public static ClientRequest from(List<Map<String, Object>> rows) {

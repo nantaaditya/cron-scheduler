@@ -1,6 +1,6 @@
 package com.nantaaditya.cronscheduler.configuration;
 
-import com.nantaaditya.cronscheduler.listener.WebClientJobListener;
+import com.nantaaditya.cronscheduler.listener.JobRequestCaller;
 import com.nantaaditya.cronscheduler.util.IdGenerator;
 import com.nantaaditya.cronscheduler.util.TracerHelper;
 import io.micrometer.tracing.internal.EncodingUtils;
@@ -10,7 +10,7 @@ import org.springframework.boot.web.embedded.netty.NettyReactiveWebServerFactory
 import org.springframework.boot.web.embedded.netty.NettyServerCustomizer;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Bean;
-import org.springframework.stereotype.Component;
+import org.springframework.context.annotation.Configuration;
 import org.zalando.logbook.HttpMessage;
 import org.zalando.logbook.HttpRequest;
 import org.zalando.logbook.Logbook;
@@ -21,7 +21,7 @@ import org.zalando.logbook.core.DefaultSink;
 import org.zalando.logbook.netty.LogbookServerHandler;
 import reactor.netty.http.server.HttpServer;
 
-@Component
+@Configuration
 @RequiredArgsConstructor
 public class NettyConfiguration implements WebServerFactoryCustomizer<NettyReactiveWebServerFactory> {
 
@@ -38,15 +38,15 @@ public class NettyConfiguration implements WebServerFactoryCustomizer<NettyReact
   private String composeCorrelationId(HttpRequest request) {
     String correlationId = Optional.ofNullable(request)
         .map(HttpRequest::getHeaders)
-        .map(httpHeaders -> httpHeaders.getFirst(WebClientJobListener.TRACE_ID_HEADER))
+        .map(httpHeaders -> httpHeaders.getFirst(JobRequestCaller.TRACE_ID_HEADER))
         .orElseGet(() -> EncodingUtils.fromLong(IdGenerator.createLongId()));
     tracerHelper.setBaggage("reqId", correlationId);
 
     Optional.ofNullable(request)
         .map(HttpMessage::getHeaders)
         .ifPresent(httpHeaders -> {
-          tracerHelper.setBaggage("traceId", httpHeaders.getFirst(WebClientJobListener.TRACE_ID_HEADER));
-          tracerHelper.setBaggage("spanId", httpHeaders.getFirst(WebClientJobListener.SPAN_ID_HEADER));
+          tracerHelper.setBaggage("traceId", httpHeaders.getFirst(JobRequestCaller.TRACE_ID_HEADER));
+          tracerHelper.setBaggage("spanId", httpHeaders.getFirst(JobRequestCaller.SPAN_ID_HEADER));
         });
     return correlationId;
   }

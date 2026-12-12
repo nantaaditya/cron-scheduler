@@ -8,10 +8,8 @@ import reactor.core.publisher.Sinks;
 @Configuration
 public class ReactorConfiguration {
 
-  private static final int WEB_CLIENT_JOB_SINK_LIMIT = 100;
-
   @Bean
   public Sinks.Many<JobExecutionContext> webClientJobSink() {
-    return Sinks.many().replay().all(WEB_CLIENT_JOB_SINK_LIMIT);
+    return Sinks.many().unicast().onBackpressureBuffer();
   }
 }

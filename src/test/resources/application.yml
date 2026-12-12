@@ -20,6 +20,7 @@ job.configuration.web-client:
   response-time-out: 10
   read-time-out: 10
   write-time-out: 10
+  max-connection-per-host: 25
 
 cron.quartz:
   instance-name: cron-scheduler
