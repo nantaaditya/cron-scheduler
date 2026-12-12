@@ -13,7 +13,7 @@
 
   <groupId>com.nantaaditya</groupId>
   <artifactId>cron-scheduler</artifactId>
-  <version>0.1.4</version>
+  <version>0.2.0</version>
 
   <name>cron-scheduler</name>
   <description>cron-scheduler</description>
