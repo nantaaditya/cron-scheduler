@@ -52,8 +52,8 @@ Secondary responsibilities:
                                  ▼                        ▼
                        ┌───────────────────────────────────────┐
                        │ WebClientJobListener                  │
-                       │  createJobHistory → execute (WebClient │
-                       │  call w/ timeout) → handleResponse     │
+                       │  queue per executor → createJobHistory │
+                       │  → JobRequestCaller → handleResponse   │
                        └──────────┬──────────────────┬─────────┘
                                   │                  │
                           ┌───────▼──────┐   ┌────────▼─────────┐
@@ -73,8 +73,11 @@ Secondary responsibilities:
 **Per-job trace correlation across thread hops**
 `reqId` / `traceId` / `spanId` are carried through Reactor `Context` (`ReactorLogContext`) and re-synced into SLF4J `MDC` at every thread hop, so concurrent job executions — each running on its own reactive chain — don't cross-contaminate each other's log lines.
 
+**One call at a time per job executor**
+Runs of the same job executor wait in an in-memory queue (`KeyedSerialQueue`) and start in firing order, so a slow downstream call is never overlapped by the next trigger; different executors run in parallel. The queue is not bounded and is lost on restart, and a queued run gets its history row only when it starts.
+
 **Resilient execution path**
-Every downstream call runs under a per-execution timeout (`ReactorJobExecutor`). Failures still get a `JobHistory`/`JobHistoryDetail` record and a `notifyFailed` callback instead of the job silently disappearing.
+Every downstream call runs under a per-execution timeout (`ReactorJobExecutor`): the client request's own `timeoutInMillis` when it is above `0`, otherwise `RESPONSE_TIME_OUT`. All jobs share one connection pool (`JobRequestCaller`). A non-2xx response, a connection error or a timeout is recorded as `FAILED`, still gets a `JobHistory`/`JobHistoryDetail` record, and triggers `notifyFailed`. Job history writes are bounded by `DB_QUERY_TIME_OUT`; if the database is down or stops responding, runs that start meanwhile are skipped (no call, no history row) and later runs work again once it is back.
 
 ---
 
@@ -86,7 +89,7 @@ src/main/java/com/nantaaditya/cronscheduler/
 ├── controller/      # REST controllers (ClientRequest, JobExecutor, JobHistory) + exception handler
 ├── entity/          # R2DBC entities (BaseEntity, ClientRequest, JobExecutor, JobHistory, JobHistoryDetail)
 ├── job/             # Quartz Job implementation (WebClientJob) that publishes to the event bus
-├── listener/        # Quartz + Reactor listeners; WebClientJobListener drives the execution pipeline
+├── listener/        # Quartz + Reactor listeners; WebClientJobListener drives the pipeline, JobRequestCaller sends the HTTP call
 ├── model/
 │   ├── constant/     # Enums / constants (JobStatus, JobDataMapKey, exceptions)
 │   ├── dto/          # Internal DTOs (EventContext, JobResponse, NotificationCallbackDTO)
@@ -95,7 +98,7 @@ src/main/java/com/nantaaditya/cronscheduler/
 ├── properties/       # @ConfigurationProperties classes (JobProperties, QuartzProperties)
 ├── repository/       # R2DBC repositories + custom repository implementations
 ├── service/          # Business logic (ClientRequestService, JobExecutorService, JobHistoryService, NotificationCallback)
-├── util/             # Reactor/MDC helpers, JSON helper, ID generation
+├── util/             # Reactor/MDC helpers, per-key run queue, parameter guard, JSON helper, ID generation
 └── validation/       # Custom bean-validation annotations (cron expression, HTTP method)
 ```
 
@@ -113,7 +116,7 @@ CRUD for reusable HTTP request templates — HTTP method, base URL, path, path/q
 ### Job Executor management
 
 **`/api/job_executor`**
-CRUD for cron-triggered jobs bound to a Client Request. Includes an enable/disable toggle (`PUT /{id}/_toggle/{enable}`) and an on-demand instant run (`GET /{id}/_run`) that fires the job immediately, outside its cron schedule.
+CRUD for cron-triggered jobs bound to a Client Request. Includes an enable/disable toggle (`PUT /{id}/_toggle/{enable}`) and an on-demand instant run (`GET /{id}/_run`) that fires the job immediately, outside its cron schedule. An update can move a job executor to another client request, and a concurrent change is rejected with `409`.
 
 ### Job History
 
@@ -125,7 +128,7 @@ Every execution is recorded (`job_history` + `job_history_detail`, including the
 | Feature | Description |
 |---|---|
 | Pluggable notifications | Implement `NotificationCallback` and expose it as the `@Primary` bean to receive success/failure callbacks (email, Slack, webhook, etc.) |
-| Resilience | Per-execution timeout via `ReactorJobExecutor`; failed executions still record history and notify instead of being dropped silently |
+| Resilience | Per-execution timeout (per client request or global) via `ReactorJobExecutor`; failed executions are recorded as `FAILED`, keep their history and notify instead of being dropped silently; the listener keeps working through database outages |
 | Tracing-aware logging | B3 trace/span headers are propagated to the downstream HTTP call and mirrored into MDC (`ReactorLogContext`) for correlated logs across concurrent jobs |
 | OpenAPI/Swagger UI | Interactive API docs out of the box |
 | Actuator + Prometheus + tracing | Health, metrics, and distributed tracing endpoints out of the box |
@@ -242,7 +245,7 @@ Updates a client request template, looked up by **`clientName`** (not id). Casca
 
 #### `GET /api/client_request?page=0&size=10`
 
-Lists client request templates.
+Lists client request templates, oldest first.
 
 #### `GET /api/client_request/{clientId}`
 
@@ -289,7 +292,7 @@ Creates a cron-triggered job bound to an existing Client Request and schedules i
 
 #### `PUT /api/job_executor`
 
-Updates a job executor (identified by `jobExecutorId`) and re-syncs the Quartz trigger. **Response `400`**: `clientId`/`jobExecutorId` `NotExists`.
+Updates a job executor (identified by `jobExecutorId`) and re-syncs the Quartz trigger. A different `clientId` moves the job executor to that client request. **Response `400`**: `clientId`/`jobExecutorId` `NotExists`. **Response `409`**: `{ "version": ["Conflict"] }` — another request changed the job executor meanwhile; retry.
 
 #### `GET /api/job_executor?page=0&size=10`
 
@@ -305,11 +308,11 @@ Deletes a job executor and unschedules its Quartz trigger. **Response `400`**: `
 
 #### `PUT /api/job_executor/{id}/_toggle/{enable}`
 
-Enables or disables a job executor without deleting it (e.g. `PUT /api/job_executor/0h3xa1r4z0002/_toggle/false`).
+Enables or disables a job executor without deleting it (e.g. `PUT /api/job_executor/0h3xa1r4z0002/_toggle/false`). **Response `409`** as for update.
 
 #### `GET /api/job_executor/{id}/_run`
 
-Triggers an instant, one-off run outside the cron schedule.
+Triggers an instant, one-off run outside the cron schedule. If a call of the same job executor is still running, the run waits and starts after it.
 
 ---
 
@@ -317,7 +320,7 @@ Triggers an instant, one-off run outside the cron schedule.
 
 #### `GET /api/job_history?page=0&size=10`
 
-Lists execution history, including the request snapshot and captured result per run.
+Lists execution history, including the request snapshot and captured result per run. `status` is `STARTING`, `RUNNING`, `FINISH` or `FAILED`; `clientRequest` and `result` are omitted for a run with no detail record yet.
 
 **Response `200`**
 ```json
@@ -329,7 +332,7 @@ Lists execution history, including the request snapshot and captured result per 
       "jobExecutorId": "0h3xa1r4z0002",
       "executedDate": "2026-07-13",
       "executedTime": "09:05:00",
-      "status": "SUCCESS",
+      "status": "FINISH",
       "triggerCron": "0 */5 * * * ?",
       "clientRequest": { "message": "daily weather check" },
       "result": { "status": 200 }
@@ -380,7 +383,7 @@ All values are injectable via environment variables. Defaults are shown; every v
 | Variable | Default | Description |
 |---|---|---|
 | `CONNECT_TIME_OUT` | `10` | WebClient connect timeout (seconds) for job HTTP calls |
-| `RESPONSE_TIME_OUT` | `10` | WebClient overall response timeout (seconds) |
+| `RESPONSE_TIME_OUT` | `10` | WebClient overall response timeout (seconds); a client request's own `timeoutInMillis` above `0` replaces it |
 | `READ_TIME_OUT` | `10` | How long an idle pooled WebClient connection is kept (seconds) |
 | `DB_QUERY_TIME_OUT` | `10s` | Longest wait for one job history write |
 | `WRITE_TIME_OUT` | `10` | WebClient write timeout (seconds) |

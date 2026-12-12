@@ -44,6 +44,7 @@ Error shape:
 | `InvalidParameterException` | 400 | **Reachable** — thrown explicitly by service-layer business checks (existence/uniqueness). This is the only error path actually exercised by the endpoints below. |
 | `MethodArgumentNotValidException` | 400 | Declared but **not currently reachable** — would fire on `@Valid`/`@Validated` request-body failures, but no controller method uses `@Valid`/`@Validated`, despite `@NotNull`/`@Size`/etc. annotations being present on the request DTOs. |
 | `ConstraintViolationException` | 400 | Declared but **not currently reachable** for the same reason — path-variable constraints like `@NotBlank` on `JobExecutorController#find`/`#delete` require class-level `@Validated`, which is absent. |
+| `OptimisticLockingFailureException` | 409 | **Reachable** — a job executor was changed by another request while an update or toggle was running. The body is `{ "success": false, "errors": { "version": ["Conflict"] } }`; the caller can retry. |
 
 Any other unhandled exception falls through to Spring Boot/WebFlux's default error handling (500, generic `{"timestamp":..., "path":..., "status":500, "error":...}` body — **not** the app's `Response` envelope).
 
@@ -91,7 +92,7 @@ No request body — see path/query parameters
 | jobExecutorId | String | Id of the `JobExecutor` this run belongs to |
 | executedDate | String (date) | Date the job ran |
 | executedTime | String (time) | Time the job ran |
-| status | String | (inferred) Execution outcome status of the run |
+| status | String | Run status: `STARTING`, `RUNNING`, `FINISH`, or `FAILED` (non-2xx response, connection error or timeout) |
 | triggerCron | String | Cron expression that triggered this run |
 | clientRequest | Object | (inferred) Snapshot of the client request payload used for this run |
 | result | Object | (inferred) `clientResponse` portion extracted from the stored execution result |
@@ -100,6 +101,7 @@ details:
 - `executedDate` formatted `yyyy-MM-dd` (`@JsonFormat`)
 - `executedTime` formatted `HH:mm:ss` (`@JsonFormat`)
 - `result` is extracted as `resultMap.get("clientResponse")` from the stored result JSON (`JobHistoryServiceImpl.toResult`)
+- `clientRequest` and `result` are omitted for a run that has no detail record yet (it is still running, or its detail could not be saved)
 
 **List Response Code**
 
@@ -214,7 +216,7 @@ note over Service: wrapped in transactionalOperator::transactional
 | queryParams | Object (Map<String,String>) | O | - | (inferred) Query string parameters appended to the downstream call |
 | headers | Object (Map<String, Array of String>) | M | - | Headers sent with the downstream call |
 | payload | Object | O | - | (inferred) Request body sent to the downstream call |
-| timeoutInMillis | Integer | M | - | Downstream call timeout in milliseconds (primitive `int`, defaults to `0` if omitted) |
+| timeoutInMillis | Integer | M | - | Downstream call timeout in milliseconds (primitive `int`, defaults to `0` if omitted). `0` uses the global `RESPONSE_TIME_OUT`; a value above `0` replaces it for this client's calls |
 
 **Response Body**
 ```json
@@ -343,6 +345,8 @@ end
 
 ### 5. Find All Client Requests
 
+Results are ordered by creation date and time, oldest first.
+
 | HTTP Method | Path | HTTP Header |
 |---|---|---|
 | GET | `/api/client_request` | Standard headers — see Shared Conventions |
@@ -463,7 +467,7 @@ No request body — see path/query parameters
 
 | Field | Type | Description |
 |---|---|---|
-| data | Boolean | `true` once the client request and its linked job executors are removed |
+| data | Boolean | `true` once the client request and its linked job executors are removed. The deletes finish before the response; on a database failure the call returns 500 and the Quartz jobs stay scheduled |
 
 **List Response Code**
 
@@ -493,9 +497,11 @@ alt clientId not found
 else clientId found
     Service -> CustomRepo: findClientRequestAndJobExecutorsById(clientId)
     CustomRepo --> Service: ClientRequest + JobExecutors
-    Service -> Repo: deleteById(clientId)
     Service -> JobExecRepo: deleteByIdIn(jobExecutorIds)
+    Service -> Repo: deleteById(clientId)
+    note right: both deletes run in one transaction
     Service -> QuartzUtil: removeJobs(jobExecutorIds)
+    note right: only after the transaction has committed
     Service --> Controller: true
     Controller --> Client: 200 success response
 end
@@ -609,7 +615,7 @@ end
 
 | Field | Type | Mandatory | Length | Description |
 |---|---|---|---|---|
-| clientId | String | M | - | Id of the `ClientRequest` this job executor invokes |
+| clientId | String | M | - | Id of the `ClientRequest` this job executor invokes. If it differs from the current one, the job executor is moved to that client |
 | cronTriggerExpression | String | M | - | Quartz cron expression for the trigger (validated by `@CronMustValid`) |
 | enable | Boolean | M | - | Whether the Quartz job is active (primitive `boolean`, defaults to `false` if omitted) |
 | jobExecutorId | String | M | - | Id of the job executor record to update |
@@ -624,6 +630,7 @@ Same shape/table as endpoint 8 — `JobExecutorResponseDTO`.
 |---|---|
 | 200 | Success — see Shared Conventions |
 | 400 | `clientId: NotExists` and/or `jobExecutorId: NotExists` (`InvalidParameterException`) |
+| 409 | `version: Conflict` — the job executor was changed by another request while this update ran; retry (`OptimisticLockingFailureException`) |
 
 **Sequence Flow**
 ```plantuml
@@ -647,7 +654,13 @@ alt clientId not found or jobExecutorId not found
 else clientId and jobExecutorId found
     Service -> CustomRepo: findClientRequestAndJobDetailsByExecutorId(jobExecutorId)
     CustomRepo --> Service: ClientRequest + JobExecutors
-    Service -> CustomExecRepo: updateById(jobExecutor)
+    Service -> ClientRepo: findById(clientId)
+    ClientRepo --> Service: target ClientRequest
+    Service -> CustomExecRepo: updateById(jobExecutor) WHERE version = loaded version
+    alt the version changed in the meantime
+        CustomExecRepo --> Service: OptimisticLockingFailureException
+        Controller --> Client: 409 error response
+    end
     CustomExecRepo --> Service: updated JobExecutor
     Service -> QuartzUtil: updateJob(jobExecutor)
     Service --> Controller: JobExecutorResponseDTO
@@ -840,6 +853,7 @@ No request body — see path/query parameters
 |---|---|
 | 200 | Success — see Shared Conventions |
 | 400 | `id: NotExists` (`InvalidParameterException`) |
+| 409 | `version: Conflict` — the job executor was changed by another request while this toggle ran; retry (`OptimisticLockingFailureException`) |
 
 **Sequence Flow**
 ```plantuml
@@ -893,7 +907,7 @@ No request body — see path/query parameters
 
 | Field | Type | Description |
 |---|---|---|
-| data | Boolean | `true` once the job is dispatched to Quartz for immediate execution |
+| data | Boolean | `true` once the job is dispatched to Quartz for immediate execution. If a call of the same job executor is still running, this run waits in line and starts after it |
 
 **List Response Code**
 
