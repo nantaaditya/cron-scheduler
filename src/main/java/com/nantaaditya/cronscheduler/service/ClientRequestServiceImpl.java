@@ -76,8 +76,8 @@ public class ClientRequestServiceImpl implements ClientRequestService {
 
   @Override
   public Mono<List<ClientResponseDTO>> findAll(int page, int size) {
-    PageRequest pageRequest = PageRequest.of(page, size);
-    pageRequest.withSort(Sort.by(Direction.ASC, "created_date", "created_time"));
+    PageRequest pageRequest = PageRequest.of(page, size,
+        Sort.by(Direction.ASC, "createdDate", "createdTime"));
     return clientRequestRepository.findBy(pageRequest)
         .collectList()
         .map(clientRequests -> clientRequests.stream()
