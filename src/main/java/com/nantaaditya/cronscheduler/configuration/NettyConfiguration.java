@@ -10,7 +10,7 @@ import org.springframework.boot.web.embedded.netty.NettyReactiveWebServerFactory
 import org.springframework.boot.web.embedded.netty.NettyServerCustomizer;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Bean;
-import org.springframework.stereotype.Component;
+import org.springframework.context.annotation.Configuration;
 import org.zalando.logbook.HttpMessage;
 import org.zalando.logbook.HttpRequest;
 import org.zalando.logbook.Logbook;
@@ -21,7 +21,7 @@ import org.zalando.logbook.core.DefaultSink;
 import org.zalando.logbook.netty.LogbookServerHandler;
 import reactor.netty.http.server.HttpServer;
 
-@Component
+@Configuration
 @RequiredArgsConstructor
 public class NettyConfiguration implements WebServerFactoryCustomizer<NettyReactiveWebServerFactory> {
 
