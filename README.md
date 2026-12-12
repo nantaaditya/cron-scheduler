@@ -229,216 +229,55 @@ Interactive docs: `http://localhost:{SERVER_PORT}/swagger-ui.html`
 
 ---
 
-### Client Request — `/api/client_request`
+### Quick start
 
-#### `POST /api/client_request`
+```bash
+# 1. a reusable request template
+curl -s -X POST localhost:8080/api/client_request -H 'Content-Type: application/json' -d '{
+  "clientName": "weather-alert-webhook", "httpMethod": "POST",
+  "baseUrl": "https://api.example.com", "apiPath": "/v1/notify",
+  "pathParams": {}, "queryParams": {}, "headers": {},
+  "payload": { "message": "daily weather check" }, "timeoutInMillis": 5000 }'
+# -> { "success": true, "data": { "id": "0h3x9k2qz0001", ... } }
 
-Creates a reusable HTTP request template.
+# 2. a job that fires it every 5 minutes (use the id from step 1)
+curl -s -X POST localhost:8080/api/job_executor -H 'Content-Type: application/json' -d '{
+  "clientId": "0h3x9k2qz0001", "cronTriggerExpression": "0 */5 * * * ?",
+  "enable": true, "jobName": "weather-alert-every-5-min" }'
 
-**Request**
-```json
-{
-  "clientName": "weather-alert-webhook",
-  "httpMethod": "POST",
-  "baseUrl": "https://api.example.com",
-  "apiPath": "/v1/notify",
-  "pathParams": {},
-  "queryParams": { "source": "cron-scheduler" },
-  "headers": { "Authorization": ["Bearer <token>"] },
-  "payload": { "message": "daily weather check" },
-  "timeoutInMillis": 5000
-}
+# 3. run it now (JOB_ID is the jobExecutorId from step 2), then read the outcome
+curl -s localhost:8080/api/job_executor/$JOB_ID/_run
+curl -s 'localhost:8080/api/job_history?page=0&size=10'
 ```
 
-**Response `200`**
-```json
-{
-  "success": true,
-  "data": {
-    "id": "0h3x9k2qz0001",
-    "clientName": "weather-alert-webhook",
-    "httpMethod": "POST",
-    "baseUrl": "https://api.example.com",
-    "apiPath": "/v1/notify",
-    "queryParams": { "source": "cron-scheduler" },
-    "headers": { "Authorization": ["Bearer <token>"] },
-    "timeoutInMillis": 5000,
-    "payload": { "message": "daily weather check" }
-  }
-}
-```
+### Endpoints
 
-**Response `400`** — `clientName` already registered
-```json
-{ "success": false, "errors": { "clientName": ["AlreadyExists"] } }
-```
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/client_request` | Create a request template |
+| PUT | `/api/client_request` | Update a template, looked up by `clientName` |
+| GET | `/api/client_request` | List templates (`page`, `size`, default 10) |
+| GET | `/api/client_request/{clientId}` | Fetch one template |
+| DELETE | `/api/client_request/{clientId}` | Delete a template and its job executors |
+| POST | `/api/job_executor` | Create and schedule a job |
+| PUT | `/api/job_executor` | Update a job and re-sync its trigger |
+| GET | `/api/job_executor` | List jobs (`page`, `size`, default **1**) |
+| GET | `/api/job_executor/{id}` | Fetch one job |
+| DELETE | `/api/job_executor/{id}` | Delete a job and unschedule it |
+| PUT | `/api/job_executor/{id}/_toggle/{enable}` | Enable or disable a job |
+| GET | `/api/job_executor/{id}/_run` | Run a job now |
+| GET | `/api/job_history` | List runs (`page`, `size`, default 10) |
+| DELETE | `/api/job_history?retentionDays=30` | Purge old history |
 
-#### `PUT /api/client_request`
-
-Updates a client request template, looked up by **`clientName`** (not id). Cascades any cron trigger changes to linked job executors.
-
-**Response `400`** — no template with this `clientName` exists: `{ "clientName": ["NotExists"] }`
-
-#### `GET /api/client_request?page=0&size=10`
-
-Lists client request templates, oldest first.
-
-#### `GET /api/client_request/{clientId}`
-
-Fetches one template by id. **Response `400`**: `{ "clientId": ["NotExists"] }`
-
-#### `DELETE /api/client_request/{clientId}`
-
-Deletes a template and cascades deletion (and Quartz unscheduling) to its linked job executors. **Response `400`**: `{ "clientId": ["NotExists"] }`
-
----
-
-### Job Executor — `/api/job_executor`
-
-#### `POST /api/job_executor`
-
-Creates a cron-triggered job bound to an existing Client Request and schedules it in Quartz.
-
-**Request**
-```json
-{
-  "clientId": "0h3x9k2qz0001",
-  "cronTriggerExpression": "0 */5 * * * ?",
-  "enable": true,
-  "jobName": "weather-alert-every-5-min"
-}
-```
-
-**Response `200`**
-```json
-{
-  "success": true,
-  "data": {
-    "jobExecutorId": "0h3xa1r4z0002",
-    "jobName": "weather-alert-every-5-min",
-    "jobGroup": "WEB_CLIENT_JOB_GROUP",
-    "triggerCron": "0 */5 * * * ?",
-    "enable": true,
-    "clientRequest": { "id": "0h3x9k2qz0001", "clientName": "weather-alert-webhook" }
-  }
-}
-```
-
-**Response `400`** — `{ "clientId": ["NotExists"] }` and/or `{ "jobName": ["AlreadyExists"] }`
-
-#### `PUT /api/job_executor`
-
-Updates a job executor (identified by `jobExecutorId`) and re-syncs the Quartz trigger. A different `clientId` moves the job executor to that client request. **Response `400`**: `clientId`/`jobExecutorId` `NotExists`. **Response `409`**: `{ "version": ["Conflict"] }` — another request changed the job executor meanwhile; retry.
-
-#### `GET /api/job_executor?page=0&size=10`
-
-Lists job executors with their linked client request.
-
-#### `GET /api/job_executor/{id}`
-
-Fetches one job executor by id. **Response `400`**: `{ "id": ["NotExists"] }`
-
-#### `DELETE /api/job_executor/{id}`
-
-Deletes a job executor and unschedules its Quartz trigger. **Response `400`**: `{ "id": ["NotExists"] }`
-
-#### `PUT /api/job_executor/{id}/_toggle/{enable}`
-
-Enables or disables a job executor without deleting it (e.g. `PUT /api/job_executor/0h3xa1r4z0002/_toggle/false`). **Response `409`** as for update.
-
-#### `GET /api/job_executor/{id}/_run`
-
-Triggers an instant, one-off run outside the cron schedule. If a call of the same job executor is still running, the run waits and starts after it.
-
----
-
-### Job History — `/api/job_history`
-
-#### `GET /api/job_history?page=0&size=10`
-
-Lists execution history, including the request snapshot and captured result per run. `status` is `STARTING`, `RUNNING`, `FINISH` or `FAILED`; `clientRequest` and `result` are omitted for a run with no detail record yet.
-
-**Response `200`**
-```json
-{
-  "success": true,
-  "data": [
-    {
-      "id": "0h3xb7m9z0003",
-      "jobExecutorId": "0h3xa1r4z0002",
-      "executedDate": "2026-07-13",
-      "executedTime": "09:05:00",
-      "status": "FINISH",
-      "triggerCron": "0 */5 * * * ?",
-      "clientRequest": { "message": "daily weather check" },
-      "result": { "status": 200 }
-    }
-  ]
-}
-```
-
-#### `DELETE /api/job_history?retentionDays=30`
-
-Purges history (and its detail rows) older than `retentionDays` (default `30`).
+The fields, validation rules, every response code and the sequence flow of each endpoint are in
+[docs/api-reference.md](docs/api-reference.md). The operational endpoints on `ACTUATOR_PORT`
+(probes, Prometheus, Quartz) are in [docs/actuator.md](docs/actuator.md).
 
 ---
 
 ## Configuration
 
-All values are injectable via environment variables. Defaults are shown; every variable in this project has a default, so nothing is strictly required to start locally.
-
-### Server
-
-| Variable | Default | Description |
-|---|---|---|
-| `SERVER_PORT` | `8080` | HTTP port of the REST API and Swagger UI |
-| `ACTUATOR_PORT` | `1100` | Separate port for Actuator (`/actuator/**`: health, Prometheus, Quartz, ...). Keep it unpublished or firewalled, it is for the infrastructure and not for API clients |
-| `ACTUATOR_EXPOSURE_INCLUDE` | `*` | Actuator endpoints to expose. `*` also exposes `env`, `configprops` and `loggers`, so restrict it in production, e.g. `health,prometheus` |
-| `ACTUATOR_SAMPLING` | `1.0` | Share of requests that are traced (`1.0` = all) |
-
-### Database (R2DBC)
-
-| Variable | Default | Description |
-|---|---|---|
-| `DB_URL` | `r2dbc:postgresql://localhost:5432/cron_db` | R2DBC connection URL |
-| `DB_USER` | `user` | Database username |
-| `DB_PASS` | `password` | Database password |
-| `DB_POOL_SIZE` | `5` | Initial R2DBC connection pool size |
-| `DB_MAX_POOL_SIZE` | `10` | Maximum R2DBC connection pool size |
-| `DB_IDLE_TIME` | `30s` | Maximum time a pooled connection may sit idle |
-| `DB_LIFE_TIME` | `60S` | Maximum lifetime of a pooled connection |
-
-### Logging
-
-| Variable | Default | Description |
-|---|---|---|
-| `APP_LOG_LEVEL` | `INFO` | Root logging level |
-| `WEB_CLIENT_JOB_LOG_LEVEL` | `DEBUG` | Logging level for `reactor.netty.http.client` (WebClient HTTP traffic) |
-| `LOG_NAME` | `cron-scheduler.log` | Log file name written under `logs/` |
-| `MAX_LOG_HISTORY` | `14` | Number of days of rolled log files to retain |
-
-### Web Client Job
-
-| Variable | Default | Description |
-|---|---|---|
-| `CONNECT_TIME_OUT` | `10` | WebClient connect timeout (seconds) for job HTTP calls |
-| `RESPONSE_TIME_OUT` | `10` | WebClient overall response timeout (seconds); a client request's own `timeoutInMillis` above `0` replaces it |
-| `READ_TIME_OUT` | `10` | How long an idle pooled WebClient connection is kept (seconds) |
-| `DB_QUERY_TIME_OUT` | `10s` | Longest wait for one job history write |
-| `WRITE_TIME_OUT` | `10` | WebClient write timeout (seconds) |
-| `MAX_CONNECTION_PER_HOST` | `25` | Most simultaneous connections to one host for job HTTP calls |
-
-### Quartz Scheduler
-
-| Variable | Default | Description |
-|---|---|---|
-| `QUARTZ_INSTANCE_NAME` | `cron-scheduler` | Quartz scheduler instance name |
-| `QUARTZ_THREAD_POOL_CLASS` | `org.quartz.simpl.SimpleThreadPool` | Quartz thread pool implementation |
-| `QUARTZ_THREAD_NAME` | `cron-scheduler` | Base name for Quartz worker threads |
-| `QUARTZ_THREAD_COUNT` | `20` | Number of worker threads in the Quartz thread pool |
-| `QUARTZ_THREAD_PRIORITY` | `5` | Thread priority for Quartz worker threads |
-| `QUARTZ_JOB_STORE_CLASS` | `org.quartz.simpl.RAMJobStore` | Quartz job store implementation — in-memory, does not survive a restart unless changed to a persistent JDBC store |
-| `QUARTZ_MISFIRE_THRESHOLD` | `60000` | Quartz misfire threshold (ms) |
+Everything is set through environment variables, and every variable has a default, so nothing is required to start locally. The full list (name, default, type, whether it is required, and what it does), the secrets, and the go-live checklist are in [docs/ENVIRONMENT_VARIABLES.md](docs/ENVIRONMENT_VARIABLES.md).
 
 ---
 

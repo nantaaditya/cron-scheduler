@@ -1,7 +1,7 @@
 # Cron Scheduler API Reference
 
 > Generated from `@RestController` classes under `src/main/java/com/nantaaditya/cronscheduler/controller`.
-> Last modified: 2026-07-13
+> Last modified: 2026-12-12
 
 ## Shared Conventions
 
@@ -109,6 +109,32 @@ details:
 |---|---|
 | 200 | Success — see Shared Conventions |
 
+**Examples**
+
+*Example request*
+```text
+GET /api/job_history?page=0&size=10
+```
+
+*Example response `200`*
+```json
+{
+  "success": true,
+  "data": [
+  {
+      "id": "0h3xb7m9z0003",
+      "jobExecutorId": "0h3xa1r4z0002",
+      "executedDate": "2026-07-13",
+      "executedTime": "09:05:00",
+      "status": "FINISH",
+      "triggerCron": "0 */5 * * * ?",
+      "clientRequest": { "message": "daily weather check" },
+      "result": { "status": 200 }
+    }
+  ]
+}
+```
+
 **Sequence Flow**
 ```plantuml
 @startuml
@@ -159,6 +185,18 @@ No request body — see path/query parameters
 | Code | Description |
 |---|---|
 | 200 | Success — see Shared Conventions |
+
+**Examples**
+
+*Example request*
+```text
+DELETE /api/job_history?retentionDays=30
+```
+
+*Example response `200`*
+```json
+{ "success": true, "data": true }
+```
 
 **Sequence Flow**
 ```plantuml
@@ -260,6 +298,46 @@ details:
 | 200 | Success — see Shared Conventions |
 | 400 | `clientName: AlreadyExists` — a client request with this `clientName` already exists (`InvalidParameterException`) |
 
+**Examples**
+
+*Example request*
+```json
+{
+  "clientName": "weather-alert-webhook",
+  "httpMethod": "POST",
+  "baseUrl": "https://api.example.com",
+  "apiPath": "/v1/notify",
+  "pathParams": {},
+  "queryParams": { "source": "cron-scheduler" },
+  "headers": { "Authorization": ["Bearer <token>"] },
+  "payload": { "message": "daily weather check" },
+  "timeoutInMillis": 5000
+}
+```
+
+*Example response `200`*
+```json
+{
+  "success": true,
+  "data": {
+    "id": "0h3x9k2qz0001",
+    "clientName": "weather-alert-webhook",
+    "httpMethod": "POST",
+    "baseUrl": "https://api.example.com",
+    "apiPath": "/v1/notify",
+    "queryParams": { "source": "cron-scheduler" },
+    "headers": { "Authorization": ["Bearer <token>"] },
+    "timeoutInMillis": 5000,
+    "payload": { "message": "daily weather check" }
+  }
+}
+```
+
+*Example response `400` (name already registered)*
+```json
+{ "success": false, "errors": { "clientName": ["AlreadyExists"] } }
+```
+
 **Sequence Flow**
 ```plantuml
 @startuml
@@ -308,6 +386,46 @@ Same shape/table as endpoint 3 — `ClientResponseDTO`.
 |---|---|
 | 200 | Success — see Shared Conventions |
 | 400 | `clientName: NotExists` — no client request with this `clientName` exists (`InvalidParameterException`) |
+
+**Examples**
+
+*Example request*
+```json
+{
+  "clientName": "weather-alert-webhook",
+  "httpMethod": "POST",
+  "baseUrl": "https://api.example.com",
+  "apiPath": "/v1/notify",
+  "pathParams": {},
+  "queryParams": { "source": "cron-scheduler" },
+  "headers": { "Authorization": ["Bearer <token>"] },
+  "payload": { "message": "updated message" },
+  "timeoutInMillis": 8000
+}
+```
+
+*Example response `200`*
+```json
+{
+  "success": true,
+  "data": {
+    "id": "0h3x9k2qz0001",
+    "clientName": "weather-alert-webhook",
+    "httpMethod": "POST",
+    "baseUrl": "https://api.example.com",
+    "apiPath": "/v1/notify",
+    "queryParams": { "source": "cron-scheduler" },
+    "headers": { "Authorization": ["Bearer <token>"] },
+    "timeoutInMillis": 8000,
+    "payload": { "message": "updated message" }
+  }
+}
+```
+
+*Example response `400` (no template with this `clientName`)*
+```json
+{ "success": false, "errors": { "clientName": ["NotExists"] } }
+```
 
 **Sequence Flow**
 ```plantuml
@@ -376,6 +494,33 @@ No request body — see path/query parameters
 |---|---|
 | 200 | Success — see Shared Conventions |
 
+**Examples**
+
+*Example request*
+```text
+GET /api/client_request?page=0&size=10
+```
+
+*Example response `200`*
+```json
+{
+  "success": true,
+  "data": [
+  {
+      "id": "0h3x9k2qz0001",
+      "clientName": "weather-alert-webhook",
+      "httpMethod": "POST",
+      "baseUrl": "https://api.example.com",
+      "apiPath": "/v1/notify",
+      "queryParams": { "source": "cron-scheduler" },
+      "headers": { "Authorization": ["Bearer <token>"] },
+      "timeoutInMillis": 5000,
+      "payload": { "message": "daily weather check" }
+    }
+  ]
+}
+```
+
 **Sequence Flow**
 ```plantuml
 @startuml
@@ -419,6 +564,36 @@ No request body — see path/query parameters
 |---|---|
 | 200 | Success — see Shared Conventions |
 | 400 | `clientId: NotExists` — no client request with this id exists (`InvalidParameterException`) |
+
+**Examples**
+
+*Example request*
+```text
+GET /api/client_request/0h3x9k2qz0001
+```
+
+*Example response `200`*
+```json
+{
+  "success": true,
+  "data": {
+    "id": "0h3x9k2qz0001",
+    "clientName": "weather-alert-webhook",
+    "httpMethod": "POST",
+    "baseUrl": "https://api.example.com",
+    "apiPath": "/v1/notify",
+    "queryParams": { "source": "cron-scheduler" },
+    "headers": { "Authorization": ["Bearer <token>"] },
+    "timeoutInMillis": 5000,
+    "payload": { "message": "daily weather check" }
+  }
+}
+```
+
+*Example response `400`*
+```json
+{ "success": false, "errors": { "clientId": ["NotExists"] } }
+```
 
 **Sequence Flow**
 ```plantuml
@@ -475,6 +650,23 @@ No request body — see path/query parameters
 |---|---|
 | 200 | Success — see Shared Conventions |
 | 400 | `clientId: NotExists` — no client request with this id exists (`InvalidParameterException`) |
+
+**Examples**
+
+*Example request*
+```text
+DELETE /api/client_request/0h3x9k2qz0001
+```
+
+*Example response `200`*
+```json
+{ "success": true, "data": true }
+```
+
+*Example response `400`*
+```json
+{ "success": false, "errors": { "clientId": ["NotExists"] } }
+```
 
 **Sequence Flow**
 ```plantuml
@@ -566,6 +758,38 @@ end
 | 200 | Success — see Shared Conventions |
 | 400 | `clientId: NotExists` and/or `jobName: AlreadyExists` (`InvalidParameterException`) |
 
+**Examples**
+
+*Example request*
+```json
+{
+  "clientId": "0h3x9k2qz0001",
+  "cronTriggerExpression": "0 */5 * * * ?",
+  "enable": true,
+  "jobName": "weather-alert-every-5-min"
+}
+```
+
+*Example response `200`*
+```json
+{
+  "success": true,
+  "data": {
+    "jobExecutorId": "0h3xa1r4z0002",
+    "jobName": "weather-alert-every-5-min",
+    "jobGroup": "WEB_CLIENT_JOB_GROUP",
+    "triggerCron": "0 */5 * * * ?",
+    "enable": true,
+    "clientRequest": { "id": "0h3x9k2qz0001", "clientName": "weather-alert-webhook" }
+  }
+}
+```
+
+*Example response `400` (client missing and/or name taken)*
+```json
+{ "success": false, "errors": { "clientId": ["NotExists"], "jobName": ["AlreadyExists"] } }
+```
+
 **Sequence Flow**
 ```plantuml
 @startuml
@@ -632,6 +856,43 @@ Same shape/table as endpoint 8 — `JobExecutorResponseDTO`.
 | 400 | `clientId: NotExists` and/or `jobExecutorId: NotExists` (`InvalidParameterException`) |
 | 409 | `version: Conflict` — the job executor was changed by another request while this update ran; retry (`OptimisticLockingFailureException`) |
 
+**Examples**
+
+*Example request*
+```json
+{
+  "jobExecutorId": "0h3xa1r4z0002",
+  "clientId": "0h3x9k2qz0001",
+  "cronTriggerExpression": "0 0 * * * ?",
+  "enable": true
+}
+```
+
+*Example response `200`*
+```json
+{
+  "success": true,
+  "data": {
+    "jobExecutorId": "0h3xa1r4z0002",
+    "jobName": "weather-alert-every-5-min",
+    "jobGroup": "WEB_CLIENT_JOB_GROUP",
+    "triggerCron": "0 0 * * * ?",
+    "enable": true,
+    "clientRequest": { "id": "0h3x9k2qz0001", "clientName": "weather-alert-webhook" }
+  }
+}
+```
+
+*Example response `400`*
+```json
+{ "success": false, "errors": { "clientId": ["NotExists"], "jobExecutorId": ["NotExists"] } }
+```
+
+*Example response `409` (changed by another request, retry)*
+```json
+{ "success": false, "errors": { "version": ["Conflict"] } }
+```
+
 **Sequence Flow**
 ```plantuml
 @startuml
@@ -696,6 +957,30 @@ No request body — see path/query parameters
 |---|---|
 | 200 | Success — see Shared Conventions |
 
+**Examples**
+
+*Example request*
+```text
+GET /api/job_executor?page=0&size=10
+```
+
+*Example response `200`*
+```json
+{
+  "success": true,
+  "data": [
+  {
+      "jobExecutorId": "0h3xa1r4z0002",
+      "jobName": "weather-alert-every-5-min",
+      "jobGroup": "WEB_CLIENT_JOB_GROUP",
+      "triggerCron": "0 */5 * * * ?",
+      "enable": true,
+      "clientRequest": { "id": "0h3x9k2qz0001", "clientName": "weather-alert-webhook" }
+    }
+  ]
+}
+```
+
 **Sequence Flow**
 ```plantuml
 @startuml
@@ -742,6 +1027,33 @@ No request body — see path/query parameters
 |---|---|
 | 200 | Success — see Shared Conventions |
 | 400 | `id: NotExists` (`InvalidParameterException`) |
+
+**Examples**
+
+*Example request*
+```text
+GET /api/job_executor/0h3xa1r4z0002
+```
+
+*Example response `200`*
+```json
+{
+  "success": true,
+  "data": {
+    "jobExecutorId": "0h3xa1r4z0002",
+    "jobName": "weather-alert-every-5-min",
+    "jobGroup": "WEB_CLIENT_JOB_GROUP",
+    "triggerCron": "0 */5 * * * ?",
+    "enable": true,
+    "clientRequest": { "id": "0h3x9k2qz0001", "clientName": "weather-alert-webhook" }
+  }
+}
+```
+
+*Example response `400`*
+```json
+{ "success": false, "errors": { "id": ["NotExists"] } }
+```
 
 **Sequence Flow**
 ```plantuml
@@ -800,6 +1112,23 @@ No request body — see path/query parameters
 | 200 | Success — see Shared Conventions |
 | 400 | `id: NotExists` (`InvalidParameterException`) |
 
+**Examples**
+
+*Example request*
+```text
+DELETE /api/job_executor/0h3xa1r4z0002
+```
+
+*Example response `200`*
+```json
+{ "success": true, "data": true }
+```
+
+*Example response `400`*
+```json
+{ "success": false, "errors": { "id": ["NotExists"] } }
+```
+
 **Sequence Flow**
 ```plantuml
 @startuml
@@ -854,6 +1183,38 @@ No request body — see path/query parameters
 | 200 | Success — see Shared Conventions |
 | 400 | `id: NotExists` (`InvalidParameterException`) |
 | 409 | `version: Conflict` — the job executor was changed by another request while this toggle ran; retry (`OptimisticLockingFailureException`) |
+
+**Examples**
+
+*Example request*
+```text
+PUT /api/job_executor/0h3xa1r4z0002/_toggle/false
+```
+
+*Example response `200`*
+```json
+{
+  "success": true,
+  "data": {
+    "jobExecutorId": "0h3xa1r4z0002",
+    "jobName": "weather-alert-every-5-min",
+    "jobGroup": "WEB_CLIENT_JOB_GROUP",
+    "triggerCron": "0 */5 * * * ?",
+    "enable": false,
+    "clientRequest": { "id": "0h3x9k2qz0001", "clientName": "weather-alert-webhook" }
+  }
+}
+```
+
+*Example response `400`*
+```json
+{ "success": false, "errors": { "id": ["NotExists"] } }
+```
+
+*Example response `409` (changed by another request, retry)*
+```json
+{ "success": false, "errors": { "version": ["Conflict"] } }
+```
 
 **Sequence Flow**
 ```plantuml
@@ -915,6 +1276,23 @@ No request body — see path/query parameters
 |---|---|
 | 200 | Success — see Shared Conventions |
 | 400 | `id: NotExists` (`InvalidParameterException`) |
+
+**Examples**
+
+*Example request*
+```text
+GET /api/job_executor/0h3xa1r4z0002/_run
+```
+
+*Example response `200`*
+```json
+{ "success": true, "data": true }
+```
+
+*Example response `400`*
+```json
+{ "success": false, "errors": { "id": ["NotExists"] } }
+```
 
 **Sequence Flow**
 ```plantuml
