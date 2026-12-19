@@ -24,7 +24,7 @@
     <jacoco.version>0.8.16</jacoco.version>
     <logbook.version>4.2.0</logbook.version>
     <sonar.version>5.9.0.7382</sonar.version>
-    <springdoc.version>3.2.1</springdoc.version>
+    <springdoc.version>3.3.0</springdoc.version>
     <testcontainers.version>2.0.5</testcontainers.version>
     <tsid.version>5.2.6</tsid.version>
     <wiremock.version>3.13.2</wiremock.version>
