@@ -27,7 +27,7 @@
     <springdoc.version>3.2.1</springdoc.version>
     <testcontainers.version>2.0.5</testcontainers.version>
     <tsid.version>5.2.6</tsid.version>
-    <wiremock.version>3.13.2</wiremock.version>
+    <wiremock.version>3.13.3</wiremock.version>
     <sonar.exclusions>
       **/entity/**,
       **/model/**,
