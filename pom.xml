@@ -20,7 +20,7 @@
 
   <properties>
     <java.version>25</java.version>
-    <awaitility.version>4.4.0</awaitility.version>
+    <awaitility.version>4.4.1</awaitility.version>
     <jacoco.version>0.8.16</jacoco.version>
     <logbook.version>4.2.0</logbook.version>
     <sonar.version>5.9.0.7382</sonar.version>
